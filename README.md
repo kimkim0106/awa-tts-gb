@@ -25,7 +25,7 @@
 - `gbm.py`〜`gbm4.py`: ROMと1バイトまで一致する整数版の参照モデル
 - `gen.py`: 重みからテーブルと展開済み行列コードを生成 / `gfx.py`: 文字と画面の文言
 - `rom/`: アセンブリ / `ref/`: 元の awa-tts
-- `test.py` `one.py` `t_front.py` `t_len.py` `t_a3.py` `prof.py`: SameBoyコア(`sbrun.c`)での照合と計測。
+- `test.py` `one.py` `t_front.py` `t_len.py` `t_margin.py` `t_a3.py` `prof.py`: SameBoyコア(`sbrun.c`)での照合と計測。
   `./sbbuild.sh` でランナーを作り(初回はソースを取得)、`sh all.sh` で実行。`SB_RAM=32768` のようにカートリッジRAMの容量を変えて試せる(0も可)。ブートROMは /Applications/SameBoy.app のものを使う
 
 ## 権利

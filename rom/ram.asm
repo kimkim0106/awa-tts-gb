@@ -31,6 +31,7 @@ wLn:: ds 34
 wFO:: ds 2            ; 復号フレームの開始位置
 wNBlk:: db
 wMap:: ds 32          ; 4KBブロック表: 0-31=カートリッジ(8KBバンク*2+半分), $80+n=本体WRAMバンクn
+wLast:: ds 22         ; 最後に声の形を計算したコマの復号出力
  ds 192-(@-wMisc)
 wImL:: ds 256
 wImH:: ds 256
@@ -86,3 +87,5 @@ hTmp:: ds 8
 hOut:: ds 3
 hSP:: ds 2
 hFO:: ds 2
+hHold:: db            ; 声の形をあと何コマ使い回してよいか
+hHalf:: db            ; 半サンプル版の波形を作成済みか

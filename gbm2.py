@@ -22,9 +22,33 @@ def consts_fast():
     r=np.exp(np.linspace(np.log(13.),np.log(129.),126)); p.rnr=r; m=np.arange(-128,128)+.5
     p.RN=np.clip(rnd(m[None]*R1/r[:,None]),-127,127)
     i=np.arange(1400); rms=np.sqrt(np.maximum(i*256+128,1)/22); p.RNI=np.abs(np.log(rms)[:,None]-np.log(r)[None]).argmin(1)
-    lo=np.arange(256);hi=np.arange(-128,128)
-    p.CTL=np.stack([rnd(lo*f*128) for f in p.sddw]); p.CTH=np.stack([np.clip(rnd(hi*256*f*128)+64,-20000,20000) for f in p.sddw])
-    f=p.sdw2*p.sdw1[0]*8*HQ/R1; p.RSL=np.stack([rnd(lo*x) for x in f]); p.RSH=np.stack([np.clip(rnd(hi*256*x),-32768,32767) for x in f])
+    # ---- デコーダの8bit積和: 積を表引きで丸めてから8bitで足す。最終値が±127に収まる倍率を選ぶ
+    p.CS=1.65; p.AS=19.                                    # ct と a の縮尺
+    p.C8,p.C8k=snap(p.ddw*p.sddw[:,None]/p.CS,30)        # 倍率の代表値と、各重みの番号(符号付き, 0=なし)
+    p.W18,p.W18k=snap(p.dw1/p.AS*p.CS,12)
+    amax=np.array([6042, 1869, 761, 1599, 168, 2938, 4278, 1377, 5288, 3129, 1730, 2471, 1369, 981, 2574, 3574, 3126, 3199, 1767, 2158, 1862, 1729])                                     # 出力の大きさの上限。ランダムな180文の最大が 98/127 になる値
+    g=112./amax*p.AS/8; p.W28,p.W28k=snap(p.dw2*g[None],24)
+    fr=p.sdw2*p.sdw1[0]*8*HQ/R1*p.AS/8/g; v=np.arange(-128,128)
+    p.RS8=np.stack([rnd(v*x) for x in fr])
+def snap(W,n):
+    """重みの大きさを n 種類以下の代表値にまとめる"""
+    v=np.sort(np.abs(W[W!=0])); u=v[np.r_[True,np.diff(v)>1e-6*v[1:]]]
+    if len(u)<=n: c=u
+    else:
+        c=np.exp(np.linspace(np.log(u[0]),np.log(u[-1]),n))
+        for _ in range(60):
+            k=np.abs(np.log(v)[:,None]-np.log(c)[None]).argmin(1); c=np.array([v[k==i].mean() if (k==i).any() else c[i] for i in range(n)])
+    k=np.abs(np.abs(W)[...,None]-c).argmin(-1); return c,np.where(W==0,0,np.sign(W)*(k+1)).astype(int)
+def w8(x): return ((np.asarray(x)+128)&255)-128
+def mm8(x,c,K,name=None):
+    """x[T,in](8bit), K[in,out] -> 8bitの積和。負の重みは -x で表を引く"""
+    s=np.zeros((len(x),K.shape[1]),int)
+    for i in range(K.shape[0]):
+        for sg in (1,-1):
+            o_=np.nonzero(K[i]*sg>0)[0]
+            if len(o_): s[:,o_]+=rnd(w8(sg*x[:,i])[:,None]*c[np.abs(K[i][o_])-1][None])
+    if name: chk(name,s)
+    return w8(s)
 def norm(h):
     """h:int16[T,D] -> int8 (1.0=R1)"""
     orv=np.bitwise_or.reduce(np.where(h<0,~h,h),axis=1)
@@ -38,21 +62,21 @@ def norm(h):
     S=p.sq[m+128].sum(1)
     return p.RN[p.RNI[S>>8][:,None],m+128]
 def stack_i(h,off,n,dw,fdw,kd,w1,w2,f2):
-    K=dw.shape[1];hk=K//2;T=len(h)
+    K=dw.shape[1];hk=K//2;T=len(h); dec=kd==10
     for l in range(n):
-        rn_=norm(h); chk('rn',rn_)
-        r=np.take_along_axis(p.rt[off+l].T,rn_+128,0)
+        r=np.take_along_axis(p.rt[off+l].T,norm(h)+128,0)
         acc=np.zeros((T,D),int);dil=1<<(l%3)
         for j in range(K):
-            s=np.arange(T)+(j-hk)*dil; ok=(s>=0)&(s<T); acc[ok]+=r[s[ok]]*dw[:,j]
-        chk('cacc',acc)
-        if kd==10: ct=sat8((np.stack([p.CTH[d][(acc[:,d]>>8)+128]+p.CTL[d][acc[:,d]&255] for d in range(D)],1))>>7)
-        else: ct=sat8(np.sign(acc)*((np.abs(acc)*fdw+(1<<kd>>1))>>kd))
-        a1=ct@w1; chk('a1',a1)
-        a=np.minimum(np.maximum(a1+4,0)>>3,254); chk('a',a)
-        a2=a@w2; chk('a2',a2)
-        if kd==10: h=h+np.stack([p.RSH[d][(a2[:,d]>>8)+128]+p.RSL[d][a2[:,d]&255] for d in range(D)],1); chk('hdec',h)
-        else: h=h+np.sign(a2)*((np.abs(a2)*f2+16)>>5); chk('h',h)
+            s=np.arange(T)+(j-hk)*dil; ok=(s>=0)&(s<T)
+            if dec:
+                k=p.C8k[:,j]; acc[ok]+=np.where(k==0,0,np.sign(k)*rnd(r[s[ok]]*p.C8[np.abs(k)-1]))
+            else: acc[ok]+=r[s[ok]]*dw[:,j]
+        if dec:
+            chk('ct8',acc); a=np.maximum(mm8(w8(acc),p.W18,p.W18k,'a8'),0); a2=mm8(a,p.W28,p.W28k,'r8')
+            h=h+np.take_along_axis(p.RS8.T,a2+128,0); chk('hdec',h); continue
+        ct=sat8(np.sign(acc)*((np.abs(acc)*fdw+(1<<kd>>1))>>kd))
+        a=np.minimum(np.maximum(ct@w1+4,0)>>3,254); a2=a@w2
+        h=h+np.sign(a2)*((np.abs(a2)*f2+16)>>5)
     return norm(h)
 def net(o):
     x=np.concatenate([o['art'][o['ids']],rnd(o['pros']*64)/64],1)@o['in_proj']

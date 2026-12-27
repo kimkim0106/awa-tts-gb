@@ -115,42 +115,6 @@ ENDC
  ret
 ENDM
 ScaleCt8:: SCALECT 8
-; A = sat8(HL>>7)
-Sat7:: ld a,h
- add $40
- bit 7,a
- jr nz,.s
- add hl,hl
- ld a,h
- cp $80
- ret nz
- inc a
- ret
-.s bit 7,h
- ld a,127
- ret z
- ld a,-127
- ret
-; HL=積和の上位 -> A=clamp(x>>3,0,254), 0ならZ
-ReluJ:: ld a,[hl-]
- ld c,[hl]
- cp 8
- jr nc,.s
- srl a
- rr c
- srl a
- rr c
- srl a
- rr c
- ld a,c
- cp 255
- jr z,.s
- or a
- ret
-.s ld a,254
- or a
- ret
-
 ; ---- 作業用メモリ。カートリッジRAMとカラーの本体WRAM(バンク2-7)を4KBブロックの列として扱う
 ;  音素フレーム: 先頭から / 復号フレーム: wFO番目から / 音声: 先頭から (1フレーム88バイト)
 ;  フレームt(64バイト)を読んだ後に音声 88(t+1) バイト目までを書く。88T <= 64(wFO+T) なら未読分を壊さない
@@ -297,12 +261,11 @@ ENDR
  ret
 ; ConvNeXt を hNL 層, 全フレームに
 RunStack::
- ld de,DecF2
  ldh a,[hEnc]
  or a
- jr z,.d
+ jr z,.nf
  ld de,EncF2
-.d ld hl,wF2
+ ld hl,wF2
  ld b,22
 .f ld a,[de]
  inc de
@@ -310,6 +273,7 @@ RunStack::
  inc l
  dec b
  jr nz,.f
+.nf
  xor a
  ldh [hLix],a
 .layer
@@ -379,7 +343,15 @@ RunStack::
  or a
  jr nz,.enc
  FAR DecConv
- call InitAcc
+ ld hl,wAcc
+ xor a
+REPT 48
+ ld [hl+],a
+ENDR
+ ld hl,wAcc2
+REPT 22
+ ld [hl+],a
+ENDR
  FAR DecW1
  call DecW2
  ldh a,[hTt]
@@ -389,8 +361,7 @@ RunStack::
  call FramePtr
  ld d,h
  ld e,l
- FAR Res0
- FAR Res1
+ FAR DecRes
  call Progress
  jr .res2
 .enc
@@ -709,6 +680,8 @@ Synth::
  ld d,a
  call FramePtr
  call NormCur
+ call HoldChk
+ jr c,.reuse
  ld hl,hM
  ld de,hX
  ld b,22
@@ -728,9 +701,16 @@ Synth::
  jr nz,.cb
  call OutM1
  FAR OutM2
- FAR VocSpec
- FAR Fft64
- FAR VocOla
+ BANKSW BANK(VocF0)
+ call VocF0
+ call VocSpec
+ FAR Fft0
+ FAR Fft1
+ FAR Fft2
+ FAR VocIR
+ jr .ola
+.reuse FAR VocF0
+.ola FAR VocOla
  call Progress
  call Progress
  ld hl,hTt
@@ -741,15 +721,57 @@ Synth::
 .n2 ldh a,[hTt]
  ld hl,hT
  cp [hl]
- jr nz,.vo
+ jp nz,.vo
  ldh a,[hTt+1]
  inc hl
  cp [hl]
- jr nz,.vo
+ jp nz,.vo
  ldh a,[hT]
  ld [wPcmT],a
  ldh a,[hT+1]
  ld [wPcmT+1],a
+ ret
+; 前に計算したコマからの変化が小さければ CF=1 (使い回す)。計算するときは wLast を更新
+HoldChk: ldh a,[hHold]
+ or a
+ jr z,.new
+ ld hl,wLast
+ ld de,hM
+ ld bc,22             ; B=差の合計
+.l ld a,[hl+]
+ push bc
+ xor $80
+ ld b,a
+ ld a,[de]
+ inc e
+ xor $80
+ sub b
+ pop bc
+ jr nc,.p
+ cpl
+ inc a
+.p add b
+ jr c,.new
+ cp HOLDD+1
+ jr nc,.new
+ ld b,a
+ dec c
+ jr nz,.l
+ ld hl,hHold
+ dec [hl]
+ scf
+ ret
+.new ld a,HOLDN
+ ldh [hHold],a
+ ld hl,hM
+ ld de,wLast
+ ld b,22
+.c ld a,[hl+]
+ ld [de],a
+ inc e
+ dec b
+ jr nz,.c
+ or a
  ret
 NormCur: ldh a,[hFP]
  ld l,a
@@ -1254,6 +1276,8 @@ ENDR
 
 SECTION "voccode",ROMX,BANK[15]
 VocInit::
+ xor a
+ ldh [hHold],a
  ld hl,wOlaL
  ld bc,512
  call Clear
@@ -1303,7 +1327,7 @@ LmConv:
  dec c
  jr nz,.l
  ret
-VocSpec::
+VocF0::
  ; F0 = clamp(mac + z83>>5)
  ld a,[wAcc+166]
  ld l,a
@@ -1340,6 +1364,9 @@ VocSpec::
  jr nz,.f0
  inc a
 .f0 ldh [hF0],a
+ ret
+VocSpec::
+ ldh a,[hF0]
  sra a
  sra a
  sra a
@@ -1390,17 +1417,10 @@ VocSpec::
 .k ldh a,[hI]
  ld c,a
  ; 位相 = (z>>5)&255
- add a
  add LOW(wAcc)+66
  ld l,a
  ld h,HIGH(wAcc)
- ld a,[hl+]
- ld h,[hl]
- ld l,a
- add hl,hl
- add hl,hl
- add hl,hl
- ld a,h
+ ld a,[hl]
  ldh [hTmp+1],a  ; pp
  ld l,a
  ld a,LOW(wLm)
@@ -1527,7 +1547,7 @@ VocSpec::
  jr nz,.rel
  ret
 ; ビット反転順のFFT結果から波形を取り出して重ねる
-VocOla::
+VocIR::
  ld de,BrH
  ld bc,wHv
 .h ld a,[de]
@@ -1577,7 +1597,9 @@ VocOla::
  cp 192
  jr nz,.n
  xor a
- ldh [hTmp],a    ; 半サンプル版 未作成
+ ldh [hHalf],a
+ ret
+VocOla::
 .v ldh a,[hPos+1]
  cp 176
  jr nc,.vd
@@ -1596,7 +1618,7 @@ VocOla::
 .half add b
  ld e,a
  push de
- ldh a,[hTmp]
+ ldh a,[hHalf]
  or a
  call z,MkHalf
  pop de
@@ -1711,7 +1733,7 @@ VocOla::
  ldh [hOut+1],a
  ret
 MkHalf: ld a,1
- ldh [hTmp],a
+ ldh [hHalf],a
  ld de,0         ; 前の値
  ld hl,wHv
  ld bc,wHv2
@@ -1782,201 +1804,3 @@ ENDR
  jp nz,.l
  ret
 
-SECTION "fftcode",ROMX,BANK[16]
-; A成分ページ,差の置き場  B=ib C=ia
-MACRO SUMDIF
- ld h,HIGH(\1)
- ld l,b
- ld e,[hl]
- inc h
- ld d,[hl]
- dec h
- ld l,c
- ld a,[hl]
- sub e
- ldh [\2],a
- inc h
- ld a,[hl]
- sbc d
- ldh [\2+1],a
- dec h
- ld a,[hl]
- add e
- ld [hl],a
- inc h
- ld a,[hl]
- adc d
- ld [hl],a
-ENDM
-MACRO TMUL ; ページ変数, 値 -> DE
- ldh a,[\1]
- ld h,a
- ldh a,[\2]
- ld l,a
- ld e,[hl]
- inc h
- ldh a,[\2+1]
- ld l,a
- ld a,e
- add [hl]
- ld e,a
- inc h
- ld a,[hl]
- adc 0
- ld d,a
-ENDM
-DEF tR EQUS "hTmp"
-DEF tI EQUS "hTmp+2"
-DEF pC EQUS "hTmp+4"
-DEF pS EQUS "hTmp+5"
-Fft64::
- ld a,32
- ldh [hOff],a      ; hf
- ld a,1
- ldh [hDi],a       ; kの刻み
-.stage
- xor a
- ldh [hI],a        ; j
- ldh [hJ],a        ; k
-.j ldh a,[hJ]
- and 15
- jp z,.triv
- ld b,a
- add a
- add b
- add $40-3
- ldh [pC],a
- ld a,16
- sub b
- ld b,a
- add a
- add b
- add $40-3
- ldh [pS],a
- ldh a,[hI]
-.ga ld c,a
- ld hl,hOff
- add [hl]
- ld b,a
- SUMDIF wReL,tR
- SUMDIF wImL,tI
- ldh a,[hJ]
- bit 4,a
- jr z,.nr
- ; (dr,di) -> (-di,dr)
- ldh a,[tR]
- ld e,a
- ldh a,[tR+1]
- ld d,a
- ld hl,tI
- xor a
- sub [hl]
- ldh [tR],a
- inc hl
- ld a,0
- sbc [hl]
- ldh [tR+1],a
- ld a,e
- ldh [tI],a
- ld a,d
- ldh [tI+1],a
-.nr push bc
- TMUL pS,tI
- ld b,d
- ld c,e
- TMUL pC,tR
- ld a,e
- sub c
- ld e,a
- ld a,d
- sbc b
- ld d,a
- pop bc
- ld h,HIGH(wReL)
- ld l,b
- ld [hl],e
- inc h
- ld [hl],d
- push bc
- TMUL pS,tR
- ld b,d
- ld c,e
- TMUL pC,tI
- ld a,e
- add c
- ld e,a
- ld a,d
- adc b
- ld d,a
- pop bc
- ld h,HIGH(wImL)
- ld l,b
- ld [hl],e
- inc h
- ld [hl],d
- ldh a,[hOff]
- add b
- cp 64
- jp c,.ga
- jr .nj
-.triv
- ldh a,[hI]
-.ta ld c,a
- ld hl,hOff
- add [hl]
- ld b,a
- SUMDIF wReL,tR
- SUMDIF wImL,tI
- ld l,b
- ldh a,[hJ]
- bit 4,a
- jr nz,.t16
- ld h,HIGH(wReL)
- ldh a,[tR]
- ld [hl],a
- inc h
- ldh a,[tR+1]
- ld [hl],a
- inc h
- ldh a,[tI]
- ld [hl],a
- inc h
- ldh a,[tI+1]
- ld [hl],a
- jr .tn
-.t16 ld h,HIGH(wImL)
- ldh a,[tR]
- ld [hl],a
- inc h
- ldh a,[tR+1]
- ld [hl],a
- ldh a,[tI]
- cpl
- add 1
- ld h,HIGH(wReL)
- ld [hl],a
- inc h
- ldh a,[tI+1]
- cpl
- adc 0
- ld [hl],a
-.tn ldh a,[hOff]
- add b
- cp 64
- jp c,.ta
-.nj ld hl,hDi
- ldh a,[hJ]
- add [hl]
- ldh [hJ],a
- ld hl,hI
- inc [hl]
- ld a,[hl]
- ld hl,hOff
- cp [hl]
- jp nz,.j
- ld hl,hDi
- sla [hl]
- ld hl,hOff
- srl [hl]
- jp nz,.stage
- ret
