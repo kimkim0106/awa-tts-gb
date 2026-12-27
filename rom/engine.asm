@@ -151,20 +151,50 @@ ReluJ:: ld a,[hl-]
  or a
  ret
 
-; DE=フレーム番号 -> HL=SRAMアドレス(RAMバンク切替) hFPにも保存
+; ---- 作業用メモリ。カートリッジRAMとカラーの本体WRAM(バンク2-7)を4KBブロックの列として扱う
+;  音素フレーム: 先頭から / 復号フレーム: wFO番目から / 音声: 先頭から (1フレーム88バイト)
+;  フレームt(64バイト)を読んだ後に音声 88(t+1) バイト目までを書く。88T <= 64(wFO+T) なら未読分を壊さない
+; A=ブロック -> 切り替えて A=先頭アドレスの上位 (HL破壊)
+MapBlk::
+ add LOW(wMap)
+ ld l,a
+ ld h,HIGH(wMap)
+ ld a,[hl]
+ bit 7,a
+ jr nz,.w
+ srl a
+ ld [$4000],a
+ ld a,$a0
+ ret nc
+ ld a,$b0
+ ret
+.w and 7
+ ldh [rSVBK],a
+ ld a,$d0
+ ret
+; DE=フレーム番号 -> HL=アドレス (ブロック切替) hFPにも保存
 FramePtr::
+ ld hl,hFO
+ ld a,e
+ add [hl]
+ ld e,a
+ inc hl
+ ld a,d
+ adc [hl]
+ ld d,a
  ld a,e
  add a
+ rl d
+ add a
+ rl d                ; D=ブロック
  ld a,d
- rla
- ld hl,hBase
- add [hl]
- ld [$4000],a
+ call MapBlk
+ ld h,a
  ld a,e
- and $7f
+ and $3f
  srl a
  srl a
- or $a0
+ or h
  ld h,a
  ld a,e
  rrca
@@ -174,6 +204,15 @@ FramePtr::
  ldh [hFP],a
  ld a,h
  ldh [hFP+1],a
+ ret
+SetEnc: xor a
+ ldh [hFO],a
+ ldh [hFO+1],a
+ ret
+SetDec: ld a,[wFO]
+ ldh [hFO],a
+ ld a,[wFO+1]
+ ldh [hFO+1],a
  ret
 ; hFP のフレームに hM*32 を書く
 StoreRn::
@@ -551,6 +590,8 @@ Div16::
  jr nz,.l
  ret
 CopyFv::             ; hI番の韻律特徴 -> hX+22
+ ld a,1
+ ldh [rSVBK],a
  ldh a,[hI]
  swap a
  ld l,a
@@ -580,10 +621,10 @@ Synth::
  or a
  ret z
  ; エンコーダ入力
- ld a,14
- ldh [hBase],a
+ call SetEnc
  xor a
  ldh [hI],a
+ ld [wTrunc],a
 .ei call CopyFv
  FAR EncIn
  call IFrame
@@ -620,8 +661,7 @@ Synth::
  ldh [hNT],a
  ldh [hNT+1],a
  ldh [hI],a
-.ex ld a,14
- ldh [hBase],a
+.ex call SetEnc
  call IFrame
  call NormCur
  ld hl,hM
@@ -649,8 +689,8 @@ Synth::
  ldh a,[hNT+1]
  ldh [hT+1],a
  call ProgInit
+ call SetDec
  xor a
- ldh [hBase],a
  ldh [hEnc],a
  ld a,4
  ldh [hLay],a
@@ -667,8 +707,6 @@ Synth::
  ld e,a
  ldh a,[hTt+1]
  ld d,a
- xor a
- ldh [hBase],a
  call FramePtr
  call NormCur
  ld hl,hM
@@ -742,8 +780,7 @@ Add44:: ld c,a
  add hl,de
  ret
 Expand:
- xor a
- ldh [hBase],a
+ call SetDec
  ; st = hM*64 + St0T[di]
  BANKSW BANK(St0T)
  ld hl,St0T
@@ -804,12 +841,17 @@ Expand:
  ldh [hR16],a
  xor a
  ldh [hOff],a
-.f ldh a,[hNT]
- cp LOW(736)
+.f ld hl,wTMax
+ ldh a,[hNT]
+ cp [hl]
  jr nz,.go
+ inc hl
  ldh a,[hNT+1]
- cp HIGH(736)
- ret z
+ cp [hl]
+ jr nz,.go
+ ld a,1
+ ld [wTrunc],a
+ ret
 .go ldh a,[hNT]
  ld e,a
  ldh a,[hNT+1]
@@ -1092,6 +1134,8 @@ BzMac::
 
 SECTION "phcode",ROMX,BANK[12]
 EncIn::
+ ld a,1
+ ldh [rSVBK],a
  ld h,HIGH(wIds)
  ldh a,[hI]
  ld l,a
@@ -1107,6 +1151,8 @@ EncIn::
  jr nz,.c
  jp PrM
 PhDur::
+ ld a,1
+ ldh [rSVBK],a
  ld hl,wAcc
  xor a
  ld [hl+],a
@@ -1219,10 +1265,10 @@ VocInit::
  ldh [hOut],a
  inc a
  ldh [hSeed],a
- ld a,$a0
- ldh [hOut+1],a
- ld a,8
+ xor a
  ldh [hOut+2],a
+ call MapBlk
+ ldh [hOut+1],a
  ret
 ; HL=積和の位置 C=個数 DE=出力 : clamp(x>>5,±112)-F0/16+128
 LmConv:
@@ -1609,7 +1655,7 @@ VocOla::
  jr nz,.p
  ; 88サンプル出力
  ldh a,[hOut+2]
- ld [$4000],a
+ call MapBlk
  ldh a,[hOut]
  ld c,a
  ldh a,[hOut+1]
@@ -1647,13 +1693,13 @@ VocOla::
  jr nz,.nb
  inc b
  ld a,b
- cp $c0
+ and $0f
  jr nz,.nb
- ld b,$a0
  ldh a,[hOut+2]
  inc a
  ldh [hOut+2],a
- ld [$4000],a
+ call MapBlk
+ ld b,a
 .nb ldh a,[hI]
  dec a
  jr nz,.o

@@ -113,6 +113,8 @@ EndPhrase:
  ldh [lac],a
  ret
 Frontend::
+ ld a,1
+ ldh [rSVBK],a
  xor a
  ldh [hLen],a
  ldh [nm],a

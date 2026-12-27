@@ -7,7 +7,8 @@ ALL=A+'ー’／、。？！'; assert len(ALL)==97
 code={c:i for i,c in enumerate(ALL)}
 SUB={'ゔ':'ヴ','ヷ':'　','ヸ':'　','ヹ':'　','ヺ':'　'}   # 美咲に無い字
 MSG=[('MsgEdit',['START:よむ　B:けす','SELECT:゛゜小／、。？！']),('MsgSyn',['ごうせい中　B:やめる','']),
-     ('MsgPlay',['さいせい中　B:とめる','']),('MsgErr',['もじを　いれてね',''])]
+     ('MsgPlay',['さいせい中　B:とめる','']),('MsgCut',['さいせい中　B:とめる','ながいので　とちゅうまで']),
+     ('MsgRam',['カートリッジのRAMが','たりません　32KBいります']),('MsgErr',['もじを　いれてね',''])]
 BAR='▏▎▍▌▋▊▉█'; CUR='→'
 use=''.join(SUB.get(c,c) for c in ALL)+BAR+CUR+''.join(''.join(l) for _,l in MSG)
 open(f'{R}/rom/strings.h','w').write('static const char *const strings="'+use+'";\n')

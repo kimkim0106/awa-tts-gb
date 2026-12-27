@@ -13,8 +13,10 @@ static uint8_t rd(unsigned bank,unsigned a){ size_t sz;uint16_t bk;uint8_t*p;
 static double prof[64*0x4000];
 static char*noin(GB_gameboy_t*g){return 0;}
 int main(int c,char**v){ // rom model(dmg|cgb) bootdir
- int cg=!strcmp(v[2],"cgb"); GB_init(&gb,cg?GB_MODEL_CGB_E:GB_MODEL_DMG_B); char b[2048];
- snprintf(b,sizeof b,"%s/%s_boot.bin",v[3],v[2]); if(GB_load_boot_rom(&gb,b))return 1; if(GB_load_rom(&gb,v[1]))return 2;gb.boot_rom_finished=0;
+ // model: dmg / cgb(=E版) / cgb0 cgbA .. cgbE (基板の版) / agb
+ int m=GB_MODEL_DMG_B; if(!strncmp(v[2],"cgb",3)){char r=v[2][3]; m=!r?GB_MODEL_CGB_E:r=='0'?GB_MODEL_CGB_0:GB_MODEL_CGB_A+(r-'A');} else if(!strcmp(v[2],"agb"))m=GB_MODEL_AGB_A;
+ GB_init(&gb,m); char b[2048]; snprintf(b,sizeof b,"%s/%.3s_boot.bin",v[3],v[2]); if(GB_load_boot_rom(&gb,b))return 1; if(GB_load_rom(&gb,v[1]))return 2;gb.boot_rom_finished=0;
+ if(getenv("SB_RAM"))gb.mbc_ram_size=atoi(getenv("SB_RAM")); // カートリッジRAMを減らして試す
  GB_set_async_input_callback(&gb,noin);GB_set_input_callback(&gb,noin);
  GB_set_pixels_output(&gb,px);GB_set_rgb_encode_callback(&gb,enc);GB_set_sample_rate(&gb,48000);GB_apu_set_sample_callback(&gb,smp);
  GB_set_rendering_disabled(&gb,true);GB_set_turbo_mode(&gb,true,true);
@@ -28,6 +30,7 @@ int main(int c,char**v){ // rom model(dmg|cgb) bootdir
   else if(!strcmp(cmd,"shot")){char f[512];scanf("%511s",f);GB_set_rendering_disabled(&gb,false);double t=0;while(t<8388608/15.)t+=GB_run(&gb);GB_set_rendering_disabled(&gb,true);FILE*o=fopen(f,"wb");fprintf(o,"P6 160 144 255\n");for(int i=0;i<160*144;i++)fwrite(&px[i],3,1,o);fclose(o);}
   else if(!strcmp(cmd,"audio")){char f[512];scanf("%511s",f);if(af)fclose(af);af=strcmp(f,"off")?fopen(f,"wb"):0;}
   else if(!strcmp(cmd,"prof")){FILE*o=fopen("out/prof.txt","w");for(int i=0;i<64*0x4000;i++)if(prof[i])fprintf(o,"%x %x %.0f\n",i>>14,(i&0x3fff)|(i>>14?0x4000:0),prof[i]);fclose(o);}
+  else if(!strcmp(cmd,"raw")){char f[512];scanf("%u %511s",&n,f);size_t sz;uint16_t q;uint8_t*p=GB_get_direct_access(&gb,n?GB_DIRECT_ACCESS_RAM:GB_DIRECT_ACCESS_CART_RAM,&sz,&q);FILE*o=fopen(f,"wb");if(p)fwrite(p,1,sz,o);fclose(o);} // 0=カートリッジRAM 1=WRAM 全体
   else if(!strcmp(cmd,"pc")){printf("pc %04x\n",GB_get_registers(&gb)->pc);}
   fflush(stdout);
  } return 0;}

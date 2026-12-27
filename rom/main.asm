@@ -11,6 +11,8 @@ Start:
  di
  ld sp,wStackTop
  ld b,a
+ ld a,1
+ ldh [rSVBK],a
  ld a,$0a
  ld [$0000],a
  xor a
@@ -206,10 +208,11 @@ Play::
  ldh [rTAC],a
  ld a,4
  ldh [rIE],a
- ld a,8
+ xor a
  ldh [hOut+2],a
- ld [$4000],a
- ld hl,$a000
+ call MapBlk
+ ld h,a
+ ld l,0
  ld a,[wPcmT]
  ld e,a
  ld a,[wPcmT+1]
@@ -233,14 +236,18 @@ Play::
  ldh [rNR24],a
  xor a
  ldh [rIF],a
- ld a,h
- cp $c0
+ ld a,l
+ or a
  jr nz,.nb
- ld h,$a0
+ ld a,h
+ and $0f
+ jr nz,.nb
  ldh a,[hOut+2]
  inc a
  ldh [hOut+2],a
- ld [$4000],a
+ call MapBlk
+ ld h,a
+ ld l,0
 .nb dec b
  jr nz,.s
  ld a,$10
@@ -268,7 +275,10 @@ UiInit::
  ld bc,$2000
  call Clear
  ld hl,$c000
- ld bc,$1f80
+ ld bc,$05c0          ; スタックの使用中部分を避ける
+ call Clear
+ ld hl,$c600
+ ld bc,$1a00
  call Clear
  ld hl,$ff80
  ld b,$7e
@@ -351,11 +361,19 @@ UiInit::
  ld a,1
  ldh [rIE],a
  ei
+ call RamSize
+ ld de,MsgRam
+ jr c,.hang
  ld de,MsgEdit
  call Msg
  call CurPtr
  ld a,TCUR
  call Put
+ jr Loop
+.hang call Msg
+.h2 halt
+ nop
+ jr .h2
 ; ---- 入力ループ
 Loop:
  halt
@@ -461,6 +479,121 @@ Loop:
  ld a,TCUR
  call Put
  jp Loop
+; 使えるメモリを調べてブロック表を作り、上限フレーム数を決める。CF=1: 足りない
+RamSize: call CartBanks       ; B=8KBバンク数
+ ld hl,wMap
+ ld a,b
+ add a
+ ld b,a               ; ブロック数
+ ld c,0
+.c ld a,c
+ cp b
+ jr z,.cw
+ ld [hl+],a
+ inc c
+ jr .c
+.cw ldh a,[hCGB]
+ or a
+ jr z,.t
+ ld a,b
+ cp 16                ; 64KBあれば十分
+ jr nc,.t
+ ld a,$82             ; 本体WRAM バンク2-7
+.w ld [hl+],a
+ inc b
+ inc a
+ cp $88
+ jr nz,.w
+.t ld a,b
+ ld [wNBlk],a
+ ld hl,Limits
+.l ld a,[hl+]
+ or a
+ scf
+ ret z
+ cp b
+ jr z,.hit
+ jr c,.hit            ; 表の値 <= ブロック数
+ inc hl
+ inc hl
+ inc hl
+ inc hl
+ jr .l
+.hit ld de,wTMax
+ ld b,4               ; wTMax, wFO
+.m ld a,[hl+]
+ ld [de],a
+ inc de
+ ld a,b
+ cp 3
+ jr nz,.m1
+ ld de,wFO
+.m1 dec b
+ jr nz,.m
+ or a
+ ret
+; ブロック数, 上限フレームT, 復号フレームの開始位置 (88T <= 4096n, 開始+T <= 64n)
+Limits: db 16
+ dw 736,288
+ db 14
+ dw 651,245
+ db 8
+ dw 371,141
+ db 6
+ dw 279,105
+ db 0
+; B=実際に使えるカートリッジRAMの8KBバンク数 (16,8,4,1,0)
+; 大きい番号から書くので、折り返しがあると大きいバンクは小さい番号で上書きされる
+CartBanks: ld hl,$a000
+ ld b,15
+.w ld a,b
+ ld [$4000],a
+ xor $5a
+ ld [hl],a
+ dec b
+ bit 7,b
+ jr z,.w
+ xor a                ; 8KBそろっているか、つながっているか
+ ld [$4000],a
+ ld a,$c3
+ ld [$a800],a
+ cpl
+ ld [$b000],a
+ ld a,[$a800]
+ cp $c3
+ ld b,0
+ ret nz
+ ld a,[$b000]
+ cp $3c
+ ret nz
+ ld b,15
+ call .all
+ ld b,16
+ ret z
+ ld b,7
+ call .all
+ ld b,8
+ ret z
+ ld b,3
+ call .all
+ ld b,4
+ ret z
+ ld b,0
+ call .all
+ ld b,1
+ ret z
+ dec b
+ ret
+.all ld a,b           ; バンク0..B が全部別物なら Z
+ ld [$4000],a
+ xor $5a
+ cp [hl]
+ ret nz
+ dec b
+ bit 7,b
+ jr z,.all
+ xor a
+ ret
 Speak:
  ld a,[wDirty]
  or a
@@ -477,7 +610,11 @@ Speak:
  xor a
  ld [wDirty],a
 .play ld de,MsgPlay
- call Msg
+ ld a,[wTrunc]
+ or a
+ jr z,.pm
+ ld de,MsgCut
+.pm call Msg
  ld a,2
  ld [wState],a
  call Play
