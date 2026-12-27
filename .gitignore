@@ -1,0 +1,21 @@
+# 生成物
+/awagb.gb
+/awagb.sym
+/awagb.map
+/rom/gen.asm
+/rom/gfx.asm
+/rom/strings.h
+/rom/font.c
+/rom/font.h
+/rom/*.o
+/ref/dump
+/ref/dump.cpp
+/sbrun
+/out/
+*.wav
+# 環境
+/venv/
+/.cache/
+__pycache__/
+.DS_Store
+.claude/

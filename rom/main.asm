@@ -1,0 +1,614 @@
+INCLUDE "defs.inc"
+DEF LA EQU %10010001       ; BG on, タイル$8000系
+DEF MAXT EQU 40
+SECTION "vbl",ROM0[$40]
+ reti
+SECTION "head",ROM0[$100]
+ nop
+ jp Start
+ ds $150-@,0
+Start:
+ di
+ ld sp,wStackTop
+ ld b,a
+ ld a,$0a
+ ld [$0000],a
+ xor a
+ ld [$3000],a
+ ld c,0
+ ld a,b
+ cp $11
+ jr nz,.dmg
+ inc c
+ ldh a,[rKEY1]        ; 倍速へ
+ bit 7,a
+ jr nz,.dmg
+ ld a,$30
+ ldh [rP1],a
+ ld a,1
+ ldh [rKEY1],a
+ stop
+.dmg ld a,c
+ ldh [hCGB],a
+ xor a
+ ldh [rIF],a
+ ldh [rNR52],a
+.v ldh a,[rLY]
+ cp 144
+ jr nz,.v
+ xor a
+ ldh [rLCDC],a
+ ld a,BANK(UiInit)
+ ld [$2000],a
+ jp UiInit
+SECTION "homeui",ROM0
+; 進行 1目盛り。B で中断
+ProgInit::
+ xor a
+ ld [wProg],a
+ ld [wProg+1],a
+ ld [wBar],a
+ ; inc = 65535/(5*T/2) を 1/... : 1回= 65535*4/(10T) (4回に1回加算)
+ ldh a,[hT]
+ ld l,a
+ ldh a,[hT+1]
+ ld h,a
+ ld d,h
+ ld e,l
+ add hl,hl
+ add hl,hl
+ add hl,de            ; 5T
+ srl h
+ rr l                 ; 2.5T
+ ld d,h
+ ld e,l
+ ld hl,65535
+ call Div16
+ ld a,l
+ ld [wPInc],a
+ ld a,h
+ ld [wPInc+1],a
+ xor a
+ ld [wProg+2],a
+ ret
+Progress::
+ ld hl,wProg+2
+ inc [hl]
+ ld a,[hl]
+ and 3
+ ret nz
+ ld hl,wProg
+ ld a,[wPInc]
+ add [hl]
+ ld [hl+],a
+ ld a,[wPInc+1]
+ adc [hl]
+ ld [hl],a
+ ; 80段階
+ ld h,0
+ ld l,a
+ add hl,hl
+ add hl,hl
+ add hl,hl
+ add hl,hl            ; 16a
+ add hl,hl            ; 32a
+ ld d,h
+ ld e,l
+ add hl,hl
+ add hl,hl            ; 128a
+ add hl,de            ; 160a
+.bar ld a,[wBar]
+ cp h
+ jr nc,.key
+ inc a
+ ld [wBar],a
+ push hl
+ call DrawBar
+ pop hl
+ jr .bar
+.key ld a,$10
+ ldh [rP1],a
+ ldh a,[rP1]
+ ldh a,[rP1]
+ ldh a,[rP1]
+ bit 1,a
+ ret nz
+ ldh a,[hSP]          ; Bで中断
+ ld l,a
+ ldh a,[hSP+1]
+ ld h,a
+ ld sp,hl
+ ld a,BANK(UiInit)
+ ld [$2000],a
+ scf
+ ret
+; 棒グラフの先端 (A=1..160) UIバンクの表を使う
+DrawBar: dec a
+ ld b,a
+ ld a,BANK(BarTile)
+ ld [$2000],a
+ ld a,b
+ and 7
+ add LOW(BarTile)
+ ld l,a
+ ld a,0
+ adc HIGH(BarTile)
+ ld h,a
+ ld c,[hl]
+ ld a,b
+ srl a
+ srl a
+ srl a
+ add LOW($9800+32*7)
+ ld l,a
+ ld h,HIGH($9800+32*7)
+ call VWait
+ ld [hl],a
+ ei
+ ret
+VWait: di
+ ldh a,[rSTAT]
+ and 2
+ jr z,.r
+ ei
+ nop
+ jr VWait
+.r ld a,c
+ ret
+DoSynth::
+ ld [hSP],sp
+ call Synth
+ ld a,BANK(UiInit)
+ ld [$2000],a
+ or a
+ ret                  ; CF=0
+; ===== 再生: 2つのパルス音源の音量を直接DACとして使う =====
+Play::
+ ld a,$80
+ ldh [rNR52],a
+ ld a,$77
+ ldh [rNR50],a
+ ld a,$33
+ ldh [rNR51],a
+ xor a
+ ldh [rNR10],a
+ ldh [rNR13],a
+ ldh [rNR23],a
+ ld a,$c0
+ ldh [rNR11],a
+ ldh [rNR21],a
+ ld a,$88
+ ldh [rNR12],a
+ ld a,$78
+ ldh [rNR22],a
+ ld a,$80
+ ldh [rNR14],a
+ ldh [rNR24],a
+ ; デューティ位相が 1 段進んで High になるまで約3000サイクル待つ
+ ld bc,3000/7
+ ldh a,[hCGB]
+ or a
+ jr z,.w
+ ld bc,6000/7
+.w dec bc
+ ld a,b
+ or c
+ jr nz,.w
+ di
+ ldh a,[hCGB]
+ or a
+ ld a,-32
+ jr z,.t
+ ld a,-64
+.t ldh [rTMA],a
+ ldh [rTIMA],a
+ ld a,5
+ ldh [rTAC],a
+ ld a,4
+ ldh [rIE],a
+ ld a,8
+ ldh [hOut+2],a
+ ld [$4000],a
+ ld hl,$a000
+ ld a,[wPcmT]
+ ld e,a
+ ld a,[wPcmT+1]
+ ld d,a
+.frame ld b,88
+.s ld a,[hl+]
+ ld c,a
+ and $f0
+ or 8
+ halt
+ nop
+ ldh [rNR12],a
+ ld a,$80
+ ldh [rNR14],a
+ ld a,c
+ swap a
+ and $f0
+ or 8
+ ldh [rNR22],a
+ ld a,$80
+ ldh [rNR24],a
+ xor a
+ ldh [rIF],a
+ ld a,h
+ cp $c0
+ jr nz,.nb
+ ld h,$a0
+ ldh a,[hOut+2]
+ inc a
+ ldh [hOut+2],a
+ ld [$4000],a
+.nb dec b
+ jr nz,.s
+ ld a,$10
+ ldh [rP1],a
+ ldh a,[rP1]
+ ldh a,[rP1]
+ bit 1,a
+ jr z,.stop
+ dec de
+ ld a,d
+ or e
+ jr nz,.frame
+.stop xor a
+ ldh [rTAC],a
+ ldh [rNR52],a
+ ldh [rIF],a
+ ld a,1
+ ldh [rIE],a
+ ei
+ ret
+
+SECTION "ui",ROMX,BANK[18]
+UiInit::
+ ld hl,$8000
+ ld bc,$2000
+ call Clear
+ ld hl,$c000
+ ld bc,$1f80
+ call Clear
+ ld hl,$ff80
+ ld b,$7e
+ ldh a,[hCGB]
+ ld c,a
+ xor a
+.h ld [hl+],a
+ dec b
+ jr nz,.h
+ ld a,c
+ ldh [hCGB],a
+ ld hl,$8010          ; 字形 (タイル0は空白)
+ ld de,Font
+ ld bc,FONTN*8
+.fl ld a,[de]
+ inc de
+ ld [hl+],a
+ ld [hl+],a
+ dec bc
+ ld a,b
+ or c
+ jr nz,.fl
+ ; 一覧 5段 : 行9,11,.. 列1,3,..
+ ld hl,$9800+32*9+1
+ ld de,Grid
+ ld c,5
+.gr ld b,10
+.gc ld a,[de]
+ inc de
+ push hl
+ call TokToTile
+ pop hl
+ ld [hl+],a
+ inc hl
+ dec b
+ jr nz,.gc
+ push de
+ ld de,64-20
+ add hl,de
+ pop de
+ dec c
+ jr nz,.gr
+ ; 初期文
+ ld de,InitText
+ ld hl,wText
+ ld c,0
+.it ld a,[de]
+ cp 255
+ jr z,.id
+ ld [hl+],a
+ inc de
+ inc c
+ jr .it
+.id ld a,c
+ ld [wTextLen],a
+ ld a,1
+ ld [wDirty],a
+ ld a,%11100100
+ ldh [rBGP],a
+ ldh a,[hCGB]
+ or a
+ jr z,.np
+ ld a,$80
+ ldh [rBCPS],a
+ ld hl,Pal
+ ld b,8
+.pl ld a,[hl+]
+ ldh [rBCPD],a
+ dec b
+ jr nz,.pl
+.np xor a
+ ldh [rSCY],a
+ ldh [rSCX],a
+ call DrawText
+ di
+ ld a,LA
+ ldh [rLCDC],a
+ xor a
+ ldh [rIF],a
+ ld a,1
+ ldh [rIE],a
+ ei
+ ld de,MsgEdit
+ call Msg
+ call CurPtr
+ ld a,TCUR
+ call Put
+; ---- 入力ループ
+Loop:
+ halt
+ nop
+ ldh a,[rLY]
+ cp 144
+ jr c,Loop
+ call Keys
+ ld a,[wKeys]
+ or a
+ jr z,Loop
+ ld b,a
+ bit 0,b
+ jr z,.k1
+ ld a,[wTextLen]
+ cp MAXT
+ jr nc,Loop
+ ld l,a
+ inc a
+ ld [wTextLen],a
+ ld a,l
+ add LOW(wText)
+ ld l,a
+ ld h,HIGH(wText)
+ push hl
+ ld a,[wCurY]
+ ld c,a
+ add a
+ add a
+ add c
+ add a
+ ld c,a
+ ld a,[wCurX]
+ add c
+ call GridCode
+ pop hl
+ ld [hl],a
+.chg ld a,1
+ ld [wDirty],a
+ call DrawText
+ jr Loop
+.k1 bit 1,b
+ jr z,.k2
+ ld a,[wTextLen]
+ or a
+ jr z,Loop
+ dec a
+ ld [wTextLen],a
+ jr .chg
+.k2 bit 2,b
+ jr z,.k3
+ ld a,[wTextLen]
+ or a
+ jr z,Loop
+ add LOW(wText)-1
+ ld l,a
+ ld h,HIGH(wText)
+ push hl
+ ld l,[hl]
+ ld h,0
+ ld de,ModT
+ add hl,de
+ ld a,[hl]
+ pop hl
+ ld [hl],a
+ jr .chg
+.k3 bit 3,b
+ jp nz,Speak
+ push bc
+ call CurPtr
+ xor a
+ call Put
+ pop bc
+ ld hl,wCurX
+ bit 4,b
+ jr z,.d1
+ inc [hl]
+ ld a,[hl]
+ cp 10
+ jr c,.d1
+ ld [hl],0
+.d1 bit 5,b
+ jr z,.d2
+ dec [hl]
+ bit 7,[hl]
+ jr z,.d2
+ ld [hl],9
+.d2 inc hl
+ bit 6,b
+ jr z,.d3
+ dec [hl]
+ bit 7,[hl]
+ jr z,.d3
+ ld [hl],4
+.d3 bit 7,b
+ jr z,.d4
+ inc [hl]
+ ld a,[hl]
+ cp 5
+ jr c,.d4
+ ld [hl],0
+.d4 call CurPtr
+ ld a,TCUR
+ call Put
+ jp Loop
+Speak:
+ ld a,[wDirty]
+ or a
+ jr z,.play
+ ld de,MsgSyn
+ call Msg
+ ld a,1
+ ld [wState],a
+ call DoSynth
+ jr c,.cancel
+ ldh a,[hLen]
+ or a
+ jr z,.err
+ xor a
+ ld [wDirty],a
+.play ld de,MsgPlay
+ call Msg
+ ld a,2
+ ld [wState],a
+ call Play
+ xor a
+ ld [wState],a
+.back ld de,MsgEdit
+ call Msg
+ jp Loop
+.err xor a
+ ld [wState],a
+ ld de,MsgErr
+ call Msg
+ jp Loop
+.cancel xor a
+ ld [wState],a
+ jr .back
+Pal: dw $6fbd,$4e73,$294a,$1042
+GridCode: ld e,a
+ ld d,0
+ ld hl,Grid
+ add hl,de
+ ld a,[hl]
+ ret
+TokToTile:           ; A=文字コード -> A=タイル (HL破壊)
+ add LOW(TokTile)
+ ld l,a
+ ld a,0
+ adc HIGH(TokTile)
+ ld h,a
+ ld a,[hl]
+ ret
+CurPtr: ld a,[wCurY]  ; カーソルのマップ位置
+ ld l,a
+ ld h,0
+REPT 6
+ add hl,hl
+ENDR
+ ld a,[wCurX]
+ add a
+ ld e,a
+ ld d,0
+ add hl,de
+ ld de,$9800+32*9
+ add hl,de
+ ret
+Put: ld c,a
+ call VWait
+ ld [hl+],a
+ ei
+ ret
+Msg: ld hl,$9800+32*6  ; 2行
+ call .row
+ ld hl,$9800+32*7
+.row ld b,20
+.l ld a,[de]
+ inc de
+ call Put
+ dec b
+ jr nz,.l
+ ret
+DrawText:
+ ld b,0
+.l ld a,[wTextLen]
+ cp b
+ ld a,0
+ jr z,.sp
+ jr c,.sp
+ ld a,b
+ add LOW(wText)
+ ld l,a
+ ld h,HIGH(wText)
+ ld a,[hl]
+ call TokToTile
+.sp ld c,a
+ ld hl,$9800+32
+ ld a,b
+ cp 20
+ jr c,.r1
+ ld hl,$9800+32*3-20
+.r1 add l
+ ld l,a
+ call VWait
+ ld [hl],a
+ ei
+ inc b
+ ld a,b
+ cp MAXT
+ jr nz,.l
+ ret
+Keys: ld a,$20
+ ldh [rP1],a
+ ldh a,[rP1]
+ ldh a,[rP1]
+ cpl
+ and $0f
+ swap a
+ ld b,a
+ ld a,$10
+ ldh [rP1],a
+REPT 6
+ ldh a,[rP1]
+ENDR
+ cpl
+ and $0f
+ or b
+ ld b,a
+ ld a,$30
+ ldh [rP1],a
+ ld a,[wPrev]
+ cp b
+ ld a,b
+ ld [wPrev],a
+ jr z,.same
+ push af
+ ld a,18
+ ld [wRep],a
+ pop af
+ ld [wKeys],a
+ ret
+.same and $f2          ; 十字とBはリピート
+ jr z,.no
+ ld a,[wRep]
+ dec a
+ ld [wRep],a
+ jr nz,.no
+ ld a,5
+ ld [wRep],a
+ ld a,b
+ and $f2
+ ld [wKeys],a
+ ret
+.no xor a
+ ld [wKeys],a
+ ret

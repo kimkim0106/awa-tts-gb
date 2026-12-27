@@ -1,0 +1,3 @@
+INCLUDE "hw.inc"
+DEF MULP EQU $22
+DEF SQP EQU $1E
