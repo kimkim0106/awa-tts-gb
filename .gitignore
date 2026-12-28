@@ -1,10 +1,6 @@
 # 生成物
-/awagb.gb
-/awagb.sym
-/awagb.map
-/awagb*.gb
-/awagb*.sym
-/awagb*.map
+/awa-tts-gb-*
+/dist/
 /rom/model.inc
 /rom/gen.asm
 /rom/strings.h

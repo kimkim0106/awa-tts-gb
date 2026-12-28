@@ -7,11 +7,13 @@
 
 | | 波形メモリ版(おすすめ) | PCM版 |
 |---|---|---|
-| ファイル | `awagb754w.gb` | `awagb754.gb` |
+| ファイル | `awa-tts-gb-wave.gb` | `awa-tts-gb-pcm.gb` |
 | 鳴らし方 | 波形メモリ音源 + ノイズ音源 | パルス音源2つをDAC代わりに使う |
 | 音 | 澄んでいる | 高い音が混ざる |
 
 1秒喋るのに、カラーで約3秒、初代で約6秒の計算時間がかかる(エミュレータでの実測)。
+
+ビルド済みのROMは [Releases](https://github.com/kimkim0106/awa-tts-gb/releases) にある。
 
 ## 動く環境
 

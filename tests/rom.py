@@ -12,7 +12,7 @@ sys.path.insert(0, ROOT)
 import model                                                        # noqa: E402
 from common import MODEL, dump, tokens                              # noqa: E402
 
-ROM = f"{ROOT}/awagb{'754' if MODEL == '754b' else ''}{'w' if model.WAVE else ''}{'s' if model.SMALL else ''}"
+ROM = f"{ROOT}/awa-tts-gb-{'wave' if model.WAVE else 'pcm'}{'' if MODEL == '754b' else '-2kb'}{'-128k' if model.SMALL else ''}"
 BOOT = os.environ.get('SB_BOOT', '/Applications/SameBoy.app/Contents/Resources')
 KB = 1024
 model.init()
