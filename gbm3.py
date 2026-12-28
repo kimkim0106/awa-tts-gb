@@ -4,9 +4,9 @@ N=64
 def consts3():
     consts(); o=p.o
     B,Ph,Bn,gl=basis(N)
-    sv=np.array([3.]+[1.5/(1+.25*k) for k in range(1,24)]); sn=np.array([2.5]+[1.2/(1+.28*k) for k in range(1,12)]); mm=o['mcep_mean']
+    sv=np.array([3.]+[1.5/(1+.25*k) for k in range(1,p.nh)]); sn=np.array([2.5]+[1.2/(1+.28*k) for k in range(1,p.nn)]); mm=o['mcep_mean']
     Wl=(o['out_v']*sv)@B; Wp=(o['out_v']*sv)@Ph; Wn=((o['out_n']*sn)@Bn)[:,::2]
-    bl=mm[:24]@B; bp=mm[:24]@Ph+gl; bn=(mm[24:36]@Bn)[::2]+np.log(1.155/(1.03*np.sqrt(FS/200*3)/3))
+    bl=mm[:p.nh]@B; bp=mm[:p.nh]@Ph+gl; bn=(mm[p.nh:p.nh+p.nn]@Bn)[::2]+np.log(1.155/(1.03*np.sqrt(FS/200*3)/3))
     # 出力順: logmag 33, 位相 33, 雑音 17, f0微細 1
     p.KL,p.KP,p.KN,p.KF=6,6,6,6
     U=lambda W,u,k:rnd(W*u/R1*2**k)
@@ -14,17 +14,18 @@ def consts3():
     Bz=lambda b,u,k:rnd(b*u*2**k+2**(k-1))
     p.OUTB=np.concatenate([Bz(bl,16,p.KL),Bz(np.angle(np.exp(1j*bp)),256/2/np.pi,p.KP),Bz(bn,16,p.KN),Bz(np.array([o['f0_bias'][0]]),128,p.KF)])
     # 音素レベル行列 [h8(22), pros(16)] -> dur0,dur1,q0,q1,q2
-    p.DU=40; p.FU=96
+    t=[float(np.clip(np.log1p(np.exp(x)),.15,5)) for x in o['f0_tau']]; k_=np.arange(-5,6); p.SM=rnd(15*np.exp(-np.abs(k_)/np.where(k_<0,t[0],t[1])))
+    p.DU=40; p.FU=128*1024/15/p.SM.sum()      # f0 の単位。平滑化のあと (acc>>2)*15>>8 で 1/128 になる
     Wh=np.concatenate([o['dur_w'],o['f0_h']],1); Wq=np.concatenate([o['dur_lin'],o['f0_lin']],1)
     u=np.array([p.DU*32,p.DU*32,p.FU*32,p.FU*32,p.FU*32])
     p.PH=np.concatenate([rnd(Wh*u/R1),rnd(Wq*u/64)])
     b56=o['bd56']; p.DB=rnd((b56+o['durb'][0])*p.DU*32+16); p.DB1=int(rnd(o['durb'][1]*p.DU*32))
-    p.durt=np.clip(rnd(np.expm1(np.arange(256)/p.DU)),1,255); p.durt[p.DU*6:]=255
+    p.durt=np.clip(rnd(np.expm1(np.arange(256)/p.DU)),1,127)      # 1音素の上限 127コマ(1.4秒)
     # 入力 1024=1.0 : art@in_proj は音素毎の表, pros は行列
     p.EMB=rnd(o['art']@o['in_proj'][:24]*1024); p.PR=rnd(o['in_proj'][24:]*1024/64)
     pos=o['pos']*R1*64; p.POSc=rnd(pos[1][None]+np.log1p(np.arange(256))[:,None]*.25*pos[2]); p.POSr=rnd(pos[0]-pos[1]); p.POSe=rnd(np.arange(9)[:,None]*.125*pos[3])
     r=(np.arange(256)+.5)/256; p.BZ=np.stack([rnd((1-r)**2*255),rnd(2*r*(1-r)*255),rnd(r*r*255)],1)
-    t=np.log1p(np.exp(4.)); k=np.exp(-np.abs(np.arange(-5,6))/t); p.SM=rnd(k*15); ks=np.exp(-np.abs(np.arange(-5,6))/t).sum()
+
     p.SMF=int(rnd(128/p.FU/p.SM.sum()*2**14*1.0)) # acc*SMF>>14
     F=np.arange(-128,128)/128.; p.PER=rnd(2*FS/200*np.exp(-(F+.5))*256) # f0 index = F-64, 半サンプル単位8.8
     p.AMAX=2500

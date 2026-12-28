@@ -14,7 +14,12 @@ def dw(name,a):
     if name: w(name.rstrip(':')+'::')
     for i in range(0,len(a),16): w(' dw '+','.join(map(str,a[i:i+16])))
 def lohi(name,a): db(name,a); db(None,np.asarray(a)>>8)
-def sec(name,bank,align=None): w(f'SECTION "{name}",ROMX'+('[$4000]' if align else '')+f',BANK[{bank}]')
+# ROMバンクの割当 (256KB = バンク1〜15)。ページ番号を決め打ちする表は $4000 から、rt の空きに小物を入れる
+PR=p.prior
+B=dict(TAB=1,RT=1,FRONT=2,UI=2,VOC=3,RES=4,RN=7,DEC=9,OUT=10,PH=12,OBP=12,CONV=9 if PR else 12,STDL=13,COS=14,MIX=15)
+P0=dict(DEC=0x40,OUT1=0x40,COS=0x40,RN=0x40)          # 決め打ちする表の先頭ページ
+if SMALL: B=dict(TAB=6,RT=3,FRONT=6,UI=6,VOC=6,RES=3,RN=3,DEC=1,OUT=2,PH=4,OBP=4,CONV=1 if PR else 4,STDL=5 if PR else 7,COS=5,MIX=6 if gbm4.WAVE else 7); P0['OUT1']=0x40+len(p.PH8[0][0])
+def sec(name,bank,align=None): w(f'SECTION "{name}",ROMX'+('[$4000]' if align==8 else ',' if 0 else '')+f',BANK[{bank}]'+(',ALIGN[8]' if align=='a' else ''))
 def macs(col,acc):
     """HL を acc に沿って進めながら積を足す。C=x E=-x"""
     cur=None
@@ -63,69 +68,75 @@ def macs8(col,acc,page):
     if best[1]: w('\n'.join(best[1]))
 XN=' ld c,a\n cpl\n inc a\n ld e,a'
 def dec_banks():
-    sec('dec8t',9,8); pages(p.W18); pages(p.W28); a=0x40; b=0x40+len(p.W18)
-    w('SECTION "dec8",ROMX,BANK[9]\nDecW1::')
-    for i in range(22):
+    sec('dec8t',B['DEC'],8); pages(p.W18); pages(p.W28); a=0x40; b=0x40+len(p.W18)
+    w(f'SECTION "dec8",ROMX,BANK[{B["DEC"]}]\nDecW1::')
+    for i in range(D):
         if p.W18k[i].any(): w(f' ldh a,[hX+{i}]\n or a\n jp z,.s{i}\n{XN}'); macs8(p.W18k[i],'wAcc',a); w(f'.s{i}:')
     w(' ret\nDecW2::')
-    for i in range(48):
+    for i in range(len(p.W28k)):
         if p.W28k[i].any(): w(f' ld a,[wAcc+{i}]\n dec a\n cp 127\n call c,.c{i}')   # 1..127 だけ
     w(' ret')
-    for i in range(48):
+    for i in range(len(p.W28k)):
         if p.W28k[i].any(): w(f'.c{i}: inc a\n{XN}'); macs8(p.W28k[i],'wAcc2',b); w(' ret')
-    sec('res8t',21,8); [lohi(None,raw(p.RS8[d])) for d in range(22)]
-    w('SECTION "res8",ROMX,BANK[21]\nDecRes::')
-    for d in range(22): w(f' ld a,[wAcc2+{d}]\n ld l,a\n ld h,{0x40+2*d}\n ld a,[de]\n add [hl]\n ld [de],a\n inc h\n inc e\n ld a,[de]\n adc [hl]\n ld [de],a\n inc e')
-    w(' ret')
-    sec('conv8t',23,8); pages(p.C8); w('SECTION "conv8",ROMX,BANK[23]\nDecConv::')
-    for d in range(22):
+    # 足し戻し: 3つに分けて rt の空きに入れる
+    cut=[0,(D+2)//3,(2*D+2)//3,D] if not SMALL else [0,D]
+    for n in range(len(cut)-1):
+        ds=range(cut[n],cut[n+1]); b0=0x40+2*D if not SMALL else 0x40+len(p.RN)+len(p.RTt); w(f'SECTION "res{n}t",ROMX[{b0*256}],BANK[{B["RES"]+n}]'); [lohi(None,raw(p.RS8[d])) for d in (ds if not SMALL else range(len(p.RS8)))]
+        w(f'SECTION "res{n}",ROMX,BANK[{B["RES"]+n}]\nDecRes{n}::')
+        for d in ds: w(f' ld a,[wAcc2+{d}]\n ld l,a\n ld h,{b0+2*(d-cut[n] if not SMALL else p.RSk[d])}\n ld a,[de]\n add [hl]\n ld [de],a\n inc h\n inc e\n ld a,[de]\n adc [hl]\n ld [de],a\n inc e')
+        w(' ret')
+    C0=0x40+(len(p.W18)+len(p.W28) if PR else 0)
+    w(f'SECTION "conv8t",ROMX[{C0*256}],BANK[{B["CONV"]}]'); pages(p.C8); w(f'SECTION "conv8",ROMX,BANK[{B["CONV"]}]\nDecConv::')
+    for d in range(D):
         ks=[(j,int(k)) for j,k in enumerate(p.C8k[d]) if k]; ks.sort(key=lambda t:t[1]<0)
         if not ks: w(f' xor a\n ldh [hX+{d}],a'); continue
         w(f' ld d,HIGH(wRing)+{d>>3}')
         for n,(j,k) in enumerate(ks):
-            w(f' ldh a,[hTap+{j}]'+(f'\n or {(d&7)*32}' if d&7 else '')+f'\n ld e,a\n ld a,[de]\n ld l,a\n ld h,{0x40+abs(k)-1}')
+            w(f' ldh a,[hTap+{j}]'+(f'\n or {(d&7)*32}' if d&7 else '')+f'\n ld e,a\n ld a,[de]\n ld l,a\n ld h,{C0+abs(k)-1}')
             if n==0: w(' ld c,[hl]' if k>0 else ' xor a\n sub [hl]\n ld c,a')
             else: w(f' ld a,c\n {"add" if k>0 else "sub"} [hl]\n ld c,a')
         w(f' ld a,c\n ldh [hX+{d}],a')
     w(' ret')
 def out_banks():
     for b in (0,1):
-        c,K=p.PH8[b]; sec(f'out{b}t',10+b,8); pages(c)
-        w(f'SECTION "out{b}",ROMX,BANK[{10+b}]')
+        c,K=p.PH8[b]; OB=B['OUT']+(0 if SMALL else b); op=P0['OUT1'] if b else 0x40; w(f'SECTION "out{b}t",ROMX[{op*256}],BANK[{OB}]'); pages(c)
+        w(f'SECTION "out{b}",ROMX,BANK[{OB}]')
         if b==0:
-            B=p.OUTB&65535; by=lambda a:[int(x)>>s&255 for x in a for s in (0,8)]
-            db('OutB::',by(B[:33])+[int(x) for x in p.PHB]+[0]*33+by(B[66:84]))
+            by=lambda a:[int(x)>>s&255 for x in a for s in (0,8)]
+            row=lambda k:by(p.OUTBP[k][:33]&65535)+[int(x) for x in p.PHBP[k]]+[0]*33+by(p.OUTBP[k][66:77]&65535)
+            if not p.prior: db('OutB::',row(0))
         w(f'OutM{b+1}::')
-        for i in range(11):
-            w(f' ldh a,[hX+{11*b+i}]\n or a\n jp z,.s{i}\n{XN}'); macs(p.OUT[11*b+i],'wAcc'); macs8(K[i],'wAcc+66',0x40); w(f'.s{i}:')
+        for i in range(D//2):
+            w(f' ldh a,[hX+{D//2*b+i}]\n or a\n jp z,.s{i}\n{XN}'); macs(p.OUT[D//2*b+i],'wAcc'); macs8(K[i],'wAcc+66',op); w(f'.s{i}:')
         w(' ret')
-def fft_banks():
-    RE,IM=0xC5,0xC7
-    def half(P,a,b): w(f' ld hl,{P*256+b}\n ld e,[hl]\n ld l,{a}\n ld a,[hl]\n sub e\n ld c,a\n inc h\n ld l,{b}\n ld d,[hl]\n ld l,{a}\n ld a,[hl]\n sbc d\n ld b,a\n dec h\n ld a,[hl]\n add e\n ld [hl],a\n inc h\n ld a,[hl]\n adc d\n ld [hl],a')
-    def tm(k): w(f' ld h,{0x40+3*pg.index(k)}\n ld l,c\n ld a,[hl]\n inc h\n ld l,b\n add [hl]\n inc h\n ld e,a\n ld a,[hl]\n adc 0\n ld d,a')
-    def put(P,b): w(f' ld hl,{(P+1)*256+b}\n ld [hl],a\n dec h\n ld [hl],e')          # A:E
-    def bf(a,b,k):
-        half(RE,a,b)
-        if k==0: st=f' ld l,{b}\n ld [hl],b\n dec h\n ld [hl],c'; w(st); half(IM,a,b); w(st); return
-        if k==16: w(' push bc'); half(IM,a,b); w(' xor a\n sub c\n ld e,a\n sbc a\n sub b'); put(RE,b); w(' pop de\n ld a,d'); put(IM,b); return
-        rot=k>16; k&=15; tm(16-k); w(' push de'); tm(k); w(' push de'); half(IM,a,b)
-        sb=' pop hl\n ld a,l\n sub e\n ld e,a\n ld a,h\n sbc d'; ad=' pop hl\n ld a,l\n add e\n ld e,a\n ld a,h\n adc d'
-        tm(16-k); w(sb); put(IM if rot else RE,b); tm(k); w(ad)
-        if rot: w(' ld d,a\n xor a\n sub e\n ld e,a\n sbc a\n sub d')
-        put(RE if rot else IM,b)
-    w('ASSERT wReL==$C500 && wReH==$C600 && wImL==$C700 && wImH==$C800')
-    for n,(bank,lns,pg) in enumerate(((16,(64,),list(range(1,16))),(22,(32,16,8),list(range(2,16,2))),(24,(4,2),[]))):
-        if pg:
-            sec(f'fft{n}t',bank,8)
-            for k in pg: db(None,p.TU[k]); lohi(None,raw(p.TS[k]))
-        w(f'SECTION "fft{n}",ROMX,BANK[{bank}]\nFft{n}::')
-        for ln in lns:
-            for j in range(ln//2):
-                for a in range(j,64,ln): bf(a,a+ln//2,j*(64//ln))
-        w(' ret')
+def prior_bank():
+    if not p.prior: return
+    sec('outbp',B['OBP'],'a'); w('OutBP::'); w(' dw '+','.join(f'OutBR+{154*k}' for k in range(56)))
+    row=lambda k:[int(x)>>s&255 for x in p.OUTBP[k][:33]&65535 for s in (0,8)]+[int(x) for x in p.PHBP[k]]+[0]*33+[int(x)>>s&255 for x in p.OUTBP[k][66:77]&65535 for s in (0,8)]
+    w('OutBR:'); [db(None,row(k)) for k in range(56)]
+def add_bank():
+    """倍音を1本足すコード。BC=余弦表(段の表:位相) D=1サンプルの進み E=位相の下位 hCorr=8サンプル毎の補正"""
+    sec('cost',B['COS'],8); [db(None,raw_(c)) for c in p.COS]
+    w(f'SECTION "addh",ROMX,BANK[{B["COS"]}]')
+    if not gbm4.WAVE: w('AddHarm::\n ld hl,wV')
+    for b in range(7 if gbm4.WAVE else 0,11):
+        if b==7: w('AddHarm32::')      # 残り32サンプル分だけ
+        w('\n'.join([' ld a,[bc]\n add [hl]\n ld [hl+],a\n ld a,c\n add d\n ld c,a']*8))
+        if b<10: w(' ldh a,[hCorr]\n add e\n ld e,a\n ldh a,[hCorr+1]\n adc c\n ld c,a')
+    w(' ret')
+def noise_bank():
+    m=B['MIX']
+    if gbm4.WAVE:
+        sec('q4t',m,'a'); db('Q4T::',p.Q4); w(f'SECTION "wavtab",ROMX,BANK[{m}]'); db('NvT::',p.NV); db('Nr43T::',p.NR43)
+    else:
+        sec('nlt',m,8); [db(None,raw(l)) for l in p.NL]; db('TqT::',p.TQ)
+        w(f'SECTION "nwave",ROMX,BANK[{m}]\nNwPtr::'); w(' dw '+','.join(f'NwDat+{608*i}' for i in range(len(p.NW))))
+        w('NwDat:'); [db(None,np.concatenate([x,x[:96]])) for x in p.NW]
+    w(f'DEF KN EQU {p.KN}\nDEF NLN EQU {p.NLN}\nDEF NK EQU {p.NK}\nDEF HFV EQU {gbm4.HFV}\nDEF HFD EQU {gbm4.HFD}\nEXPORT KN,NLN,NK,HFV,HFD')
+raw_=lambda a:a
 def conv(name,Q,f,scale):
     w(name+'::')
-    for d in range(22):
+    for d in range(D):
         if not Q[d].any(): w(f' xor a\n ldh [hX+{d}],a'); continue
         w(' ld hl,0')
         for j,q in enumerate(Q[d]):
@@ -143,17 +154,30 @@ w('SECTION "f2",ROM0');
 db('EncF2',p.fe2)
 w(' ALIGN 4\nSmQ::'); db(None,p.SM)
 # --- 1: norm表
-sec('tab',1,8); lohi('SqM::',raw(p.sq)); db('RnI::',p.RNI); w('SECTION "bz",ROMX,BANK[1],ALIGN[8]'); [db('BZ::' if c==0 else None,p.BZ[:,c]) for c in range(3)]
-for l in range(0,12,2): sec(f'rt{l}',2+l//2,8); [db(None,raw(p.rt[l+i])) for i in (0,1)]
-sec('enc',8); conv('EncConv',p.edw,p.fe,'ScaleCt8'); matrix('EncW1',p.ew1,'wAcc','hX'); relu_matrix('EncW2',p.ew2,'wAcc2')
-for b in(0,1): sec(f'rn{b}',19+b,8); [db(None,raw(p.RN[b*63+i])) for i in range(63)]
-dec_banks(); out_banks(); fft_banks()
-sec('ph',12); matrix('PhM',p.PH,'wAcc','hX'); matrix('PrM',p.PR,'wAcc2','hX',list(range(22,38))); dw('Emb::',p.EMB)
+sec('tab',B['TAB'],'a'); lohi('SqM::',raw(p.sq)); db('RnI::',p.RNI); sec('bz',B['TAB'],'a'); [db('BZ::' if c==0 else None,p.BZ[:,c]) for c in range(3)]
+if not SMALL:
+    for l in range(0,12,2): sec(f'rt{l}',B['RT']+l//2,8); [db(None,raw(p.rt[l+i])) for i in (0,1)]
+else:      # 倍率の表 + 足し算。層ごとの専用コード。HL=リング BC=32
+    q0=0x40+len(p.RN); w(f'SECTION "rtt",ROMX[{q0*256}],BANK[{B["RT"]}]'); [db(None,raw(t+128)) for t in p.RTt]
+    w(f'SECTION "rtc",ROMX,BANK[{B["RT"]}]\nRtJump::\n dw '+','.join(f'Rt{l}' for l in range(12)))
+    for l in range(12):
+        w(f'Rt{l}:')
+        for d in range(D):
+            k,b=int(p.RTk[l,d]),int(p.RTb[l,d])
+            if k<0: w(f' ld [hl],{b&255}\n add hl,bc'); continue
+            w(f' ldh a,[hM+{d}]\n ld e,a\n ld d,{q0+k}\n ld a,[de]')
+            if b>0: w(f' add {b}\n jr nc,.a{d}\n ld a,255\n.a{d}:')
+            if b<0: w(f' sub {1-b}\n jr nc,.a{d}\n xor a\n.a{d}: inc a')
+            w(' xor $80\n ld [hl],a\n add hl,bc')
+        w(' ret')
+w('SECTION "enc",ROM0'); conv('EncConv',p.edw,p.fe,'ScaleCt8'); matrix('EncW1',p.ew1,'wAcc','hX'); relu_matrix('EncW2',p.ew2,'wAcc2')
+for b in range((len(p.RN)+62)//63): sec(f'rn{b}',B['RN']+b,8); [db(None,raw(x)) for x in p.RN[b*63:b*63+63]]
+dec_banks(); out_banks(); add_bank(); noise_bank(); prior_bank()
+sec('ph',B['PH']); matrix('PhM',p.PH,'wAcc','hX'); matrix('PrM',p.PR,'wAcc2','hX',list(range(D,D+16))); dw('Emb::',p.EMB)
 dw('PhDB::',p.DB); db('DurT::',p.durt); w(f'DEF PHDB1 EQU {p.DB1&65535}\nDEF HOLDD EQU {gbm4.HOLD[0]}\nDEF HOLDN EQU {gbm4.HOLD[1]-1}\nEXPORT PHDB1,HOLDD,HOLDN')
-sec('st0',13); dw('St0T::',p.ST0)
-sec('dl',14); dw('DlT::',p.DL); dw('StepT::',p.STEP); dw('PosE::',p.POSe)
-sec('voct',15,8); lohi('ExpT::',p.E); db('LcT::',p.LC); db('CompT::',p.comp); lohi('PerT::',raw(p.PER)); db('TqT::',raw(p.TQ))
-db('BrH::',BR[(np.arange(64)-8)&63]); db('BrN::',BR[(np.arange(32)-16)&63])
+sec('stdl',B['STDL']); dw('St0T::',p.ST0[:128])
+dw('DlT::',p.DL[:128]); dw('StepT::',p.STEP[:128]); dw('PosE::',p.POSe)
+sec('voct',B['VOC'],'a'); db('CompT::',255-p.comp); lohi('IncT::',raw(p.INC)); db('KofT::',raw(p.KOF)); lohi('WpT::',raw(p.WP)); db('NOfs::',p.NOFS); db('NMax::',p.NMAX)
 # --- 17: かな
 cpp=open('ref/awa_tts.cpp').read(); import re
 idn={k:int(v) for k,v in re.findall(r'(ID_\w+)\s*=\s*(\d+)',cpp)}
@@ -177,7 +201,7 @@ for h,t in(('ク','KW'),('グ','GW')): add(h,'ヮ',t,'A')
 for s in 'ャュョ':
     for h,t in(('フ','FY'),('テ','TY'),('デ','DY')): add(h,s,t,Yo[s])
 add('テ','ィ','T','I');add('デ','ィ','D','I');add('ト','ゥ','T','U');add('ド','ゥ','D','U');add('ス','ィ','S','I');add('ズ','ィ','Z','I');add('イ','ェ','Y','E')
-sec('kana',17); db('KanaA::',K1);db('KanaB::',K2); db('Combo::',[x for (h,s),(a,b) in combo.items() for x in (h,s,a,b)]+[255])
+sec('kana',B['FRONT']); db('KanaA::',K1);db('KanaB::',K2); db('Combo::',[x for (h,s),(a,b) in combo.items() for x in (h,s,a,b)]+[255])
 d=np.arange(128); T64=lambda x:rnd(64*x)
 db('ExpD4::',T64(np.exp(-d/4)));db('ExpD2::',T64(np.exp(-d/2)));db('ExpQ::',T64(.2+.8*np.exp(-d/5)))
 SPEC='ァアィイゥウェエォオカガキギクグケゲコゴサザシジスズセゼソゾタダチヂッツヅテデトドナニヌネノハバパヒビピフブプヘベペホボポマミムメモャヤュユョヨラリルレロヮワヰヱヲンヴヵヶヷヸヹヺ'
@@ -196,4 +220,5 @@ def flags(id):
     return (id in vl)|(id in fr)<<1|(id in asp)<<2|(id in br)<<3|(id in maj)<<4|(id in me)<<5|(8<=id<=12)<<6|(13<=id<=17)<<7
 db('PhF::',[flags(i) for i in range(56)])
 if __name__=='__main__':
+    open('rom/model.inc','w').write(f'DEF ND EQU {D}\nDEF EK EQU {p.edw.shape[1]}\nDEF PRIOR EQU {int(p.prior)}\nDEF WAVE EQU {int(gbm4.WAVE)}\nDEF ROT EQU {gbm4.ROT}\nDEF FT EQU {gbm4.FT}\nDEF SMALL EQU {int(SMALL)}\nDEF RNN EQU {len(p.RN)}\nDEF CSH EQU {p.CSH}\n'+''.join(f'DEF B_{k} EQU {v}\n' for k,v in B.items()))
     open('rom/gen.asm','w').write('INCLUDE "defs.inc"\n'+'\n'.join(out)+'\n'); print(len(out),'lines',len(combo),'combos')

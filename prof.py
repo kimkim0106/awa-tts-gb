@@ -1,6 +1,6 @@
 import re,bisect
 from test import *
-S=sorted((int(b,16),int(a,16),n) for b,a,n in re.findall(r'^(\w+):(\w+) (\S+)$',open('awagb.sym').read(),re.M))
+S=sorted((int(b,16),int(a,16),n) for b,a,n in re.findall(r'^(\w+):(\w+) (\S+)$',open(ROM+'.sym').read(),re.M))
 def go(text):
     log,r=rom(text,'dmg','p',extra='prof\n'); T=int.from_bytes(r['t'].tobytes(),'little'); tot={}
     for l in open('out/prof.txt'):

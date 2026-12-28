@@ -13,7 +13,7 @@ for _ in range(40):
 c='ms 6000\n'
 for i,t in enumerate(T):
     tk=tokens(t); c+=''.join(f'poke {S["wText"]+j:x} {v}\n' for j,v in enumerate(tk))+f'poke {S["wTextLen"]:x} {len(tk)}\npoke {S["wDirty"]:x} 1\nkey 7 1\nms 60\nkey 7 0\nms 300\ndump 0 {S["wIds"]:x} 512 {f}_{i}i\ndump 0 {S["wFv"]:x} 2048 {f}_{i}f\nkey 5 1\nuntil {S["wState"]:x} 0 30\nkey 5 0\nms 100\n'
-r=subprocess.run(['./sbrun','awagb.gb','cgb',BD],input=c,capture_output=True,text=True); bad=0
+r=subprocess.run(['./sbrun',ROM+'.gb','cgb',BD],input=c,capture_output=True,text=True); bad=0
 if 'CRASH' in r.stdout or 'TIMEOUT' in r.stdout: print(r.stdout[-400:])
 for i,t in enumerate(T):
     o=dump(t);L=len(o['ids']);a=np.fromfile(f'{f}_{i}i','u1');v=np.fromfile(f'{f}_{i}f','i1').reshape(128,16)[:L]

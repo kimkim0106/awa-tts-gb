@@ -1,7 +1,7 @@
 # ゲームボーイ版と同じ整数演算をする参照モデル
 import numpy as np
-from common import dump
-R1=28; HQ=28*64; D=22
+from common import dump,MODEL
+R1=28; HQ=28*64; D={'2kb':22,'754b':16}[MODEL]
 SENT=["はじめまして。きょうはいいてんきですね。","あさのえきわ/ひとがおおくて、かいさつを/でるまでに/ごふんも/かかった。","すもももももももものうち。","げーむぼーいで/しゃべっています!","とうきょうとっきょ/きょかきょく?","ぴかちゅう、きみにきめた!"]
 def sat8(x): return np.clip(x,-127,127)
 def intify(w,axis):
@@ -21,7 +21,7 @@ def intify(w,axis):
 class P: pass
 p=P()
 def build(o):
-    p.o=o
+    p.o=o; p.nh=o['out_v'].shape[1]; p.nn=o['out_n'].shape[1]
     p.edw,p.sedw=intify(o['edw'],1); p.ew1,p.sew1=intify(o['ew1'],None); p.ew2,p.sew2=intify(o['ew2'],0)
     p.ddw,p.sddw=intify(o['ddw'],1); p.dw1,p.sdw1=intify(o['dw1'],None); p.dw2,p.sdw2=intify(o['dw2'],0)
     p.g=o['gb'][:12]; p.b=o['gb'][12:]

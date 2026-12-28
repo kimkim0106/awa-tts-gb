@@ -16,7 +16,7 @@ DEF ti EQUS "hTmp+4"
 DEF x0 EQUS "hTmp+5"
 DEF x1 EQUS "hTmp+6"
 DEF x2 EQUS "hTmp+7"
-SECTION "frontend",ROMX,BANK[17]
+SECTION "frontend",ROMX,BANK[B_FRONT]
 ; A=音素 -> A=PhF[A]  (HL破壊)
 Flag: add LOW(PhF)
  ld l,a

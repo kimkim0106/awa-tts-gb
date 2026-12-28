@@ -21,7 +21,7 @@ assert len(data)==len(fm)*8 and len(fm)<256
 def tile(c):
     if c in ' 　': return 0
     o=ord(c); return fm[o-0x21+0xFF01 if 0x21<=o<=0x7e else o]
-o=['INCLUDE "defs.inc"','SECTION "gfx",ROMX,BANK[18]']
+o=['INCLUDE "defs.inc"','SECTION "gfx",ROMX,BANK[B_UI]']
 def db(n,a):
     o.append(n+'::'); o.extend(' db '+','.join(map(str,a[i:i+16])) for i in range(0,len(a),16))
 o.append(f'DEF FONTN EQU {len(fm)}\nDEF TCUR EQU {tile(CUR)}\nEXPORT FONTN,TCUR')

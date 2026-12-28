@@ -1,4 +1,4 @@
-import numpy as np, sys
+import numpy as np, sys, os, json
 from scipy.signal import resample_poly
 from scipy.io import wavfile
 from gbm import *
@@ -7,9 +7,15 @@ FS=8192; HOP=88
 CHK={}
 def chk(k,v): CHK[k]=max(CHK.get(k,0),int(np.abs(v).max()))
 def rnd(x): return np.floor(np.asarray(x)+.5).astype(int)
+# 表の大きさのつまみ (SIZE 環境変数の JSON で上書き)。大きいほど正確。gen.py の表とROMコードもこれに従う
+#  rn=正規化の段数  rt=層ごとの倍率 0:全部の答え N:倍率N種の表+足し算  rs=足し戻しの倍率の種類(0:出力ごと)
+#  conv,w1,w2,ph=重みの代表値の数  cos=余弦表の振幅の細かさ(1natあたりの段数 8か4)
+KNOB=dict(rn=126,rt=0,rs=0,conv=30,w1=12,w2=24,ph=32,cos=8); SMALL=os.environ.get('SMALL')=='1'
+if SMALL: KNOB.update(rn=16,rt=16,rs=1,ph=5,cos=4)      # 表を約1/5に。音はほぼ同じで少し遅い
+KNOB.update(json.loads(os.environ.get('SIZE','{}')))
 def consts():
     m=np.arange(-128,128); p.sq=rnd((m+.5)**2)
-    i=np.arange(1400); p.inv=np.clip(rnd(R1*128/np.sqrt(np.maximum(i*256+128,1)/22)),0,255)
+    i=np.arange(1400); p.inv=np.clip(rnd(R1*128/np.sqrt(np.maximum(i*256+128,1)/D)),0,255)
     v=np.arange(-128,128)
     p.rt=np.stack([sat8(rnd(v[None]*(1+p.g[l])[:,None]+p.b[l][:,None]*R1)) for l in range(12)]) # l,d,v+128
     p.fe=rnd(p.sedw*256); p.fd=rnd(p.sddw*1024)
@@ -19,16 +25,23 @@ def consts():
     assert max(p.fe.max(),p.fd.max(),p.fe2.max(),p.fd2.max())<256
 def consts_fast():
     # rn表: 1/rms を対数126段に量子化
-    r=np.exp(np.linspace(np.log(13.),np.log(129.),126)); p.rnr=r; m=np.arange(-128,128)+.5
+    r=np.exp(np.linspace(np.log(13.),np.log(129.),KNOB['rn'])); p.rnr=r; m=np.arange(-128,128)+.5
+    if KNOB['rt']:         # r = sat(x*(1+g) + b) を 倍率の表 + 足し算 で
+        c,k=snap(1+p.g,KNOB['rt']); x=np.arange(-128,128); ks=np.unique(k[k!=0]); p.RTb=rnd(p.b*R1)
+        p.RTt=np.stack([np.clip(rnd(x*np.sign(q)*c[abs(q)-1]),-127,127) for q in ks]); p.RTk=np.where(k==0,-1,np.searchsorted(ks,k))   # 符号ごとに別の表
+        p.rt=np.stack([np.stack([sat8((p.RTt[p.RTk[l,d]] if p.RTk[l,d]>=0 else 0*x)+p.RTb[l,d]) for d in range(D)]) for l in range(12)])
     p.RN=np.clip(rnd(m[None]*R1/r[:,None]),-127,127)
-    i=np.arange(1400); rms=np.sqrt(np.maximum(i*256+128,1)/22); p.RNI=np.abs(np.log(rms)[:,None]-np.log(r)[None]).argmin(1)
+    i=np.arange(1400); rms=np.sqrt(np.maximum(i*256+128,1)/D); p.RNI=np.abs(np.log(rms)[:,None]-np.log(r)[None]).argmin(1)
     # ---- デコーダの8bit積和: 積を表引きで丸めてから8bitで足す。最終値が±127に収まる倍率を選ぶ
-    p.CS=1.65; p.AS=19.                                    # ct と a の縮尺
-    p.C8,p.C8k=snap(p.ddw*p.sddw[:,None]/p.CS,30)        # 倍率の代表値と、各重みの番号(符号付き, 0=なし)
-    p.W18,p.W18k=snap(p.dw1/p.AS*p.CS,12)
-    amax=np.array([6042, 1869, 761, 1599, 168, 2938, 4278, 1377, 5288, 3129, 1730, 2471, 1369, 981, 2574, 3574, 3126, 3199, 1767, 2158, 1862, 1729])                                     # 出力の大きさの上限。ランダムな180文の最大が 98/127 になる値
-    g=112./amax*p.AS/8; p.W28,p.W28k=snap(p.dw2*g[None],24)
-    fr=p.sdw2*p.sdw1[0]*8*HQ/R1*p.AS/8/g; v=np.arange(-128,128)
+    c_=json.load(open(os.path.dirname(os.path.abspath(__file__))+f'/calib_{MODEL}.json')); p.CS=c_['CS']; p.AS=c_['AS']                                    # ct と a の縮尺
+    p.C8,p.C8k=snap(p.ddw*p.sddw[:,None]/p.CS,KNOB['conv'])        # 倍率の代表値と、各重みの番号(符号付き, 0=なし)
+    p.W18,p.W18k=snap(p.dw1/p.AS*p.CS,KNOB['w1'])
+    amax=np.array(c_['amax'],float)                                     # 出力の大きさの上限。ランダムな180文の最大が 98/127 になる値
+    fr=lambda g:p.sdw2*p.sdw1[0]*8*HQ/R1*p.AS/8/g
+    g=112./amax*p.AS/8; v=np.arange(-128,128); f_=fr(g); p.RSk=np.arange(D)
+    if KNOB['rs']:         # 足し戻しの倍率を N 種に揃える(大きい側へ丸め、重み側で帳尻を合わせる)
+        lv=np.exp(np.linspace(np.log(f_.max()),np.log(f_[f_>0].min()),KNOB['rs']))[::-1]; p.RSk=np.array([int(np.searchsorted(lv,x*(1-1e-9))) if x>0 else 0 for x in f_]); g=np.where(f_>0,g*f_/lv[p.RSk],g); f_=lv
+    fr=f_; p.W28,p.W28k=snap(p.dw2*g[None],KNOB['w2'])
     p.RS8=np.stack([rnd(v*x) for x in fr])
 def snap(W,n):
     """重みの大きさを n 種類以下の代表値にまとめる"""
@@ -73,7 +86,7 @@ def stack_i(h,off,n,dw,fdw,kd,w1,w2,f2):
             else: acc[ok]+=r[s[ok]]*dw[:,j]
         if dec:
             chk('ct8',acc); a=np.maximum(mm8(w8(acc),p.W18,p.W18k,'a8'),0); a2=mm8(a,p.W28,p.W28k,'r8')
-            h=h+np.take_along_axis(p.RS8.T,a2+128,0); chk('hdec',h); continue
+            h=h+np.take_along_axis(p.RS8[p.RSk].T,a2+128,0); chk('hdec',h); continue
         ct=sat8(np.sign(acc)*((np.abs(acc)*fdw+(1<<kd>>1))>>kd))
         a=np.minimum(np.maximum(ct@w1+4,0)>>3,254); a2=a@w2
         h=h+np.sign(a2)*((np.abs(a2)*f2+16)>>5)
@@ -90,8 +103,8 @@ def basis(N):
     """各ビンの logmag / 最小位相 を cep係数の線形写像で (24k full band 512点で計算)"""
     M=2048;h=M//2;f=np.arange(h+1)*12000/h
     th=np.log1p(f/700)/np.log1p(12000/700)*np.pi
-    B=np.cos(np.arange(24)[:,None]*th) # 24 x h+1
-    c=np.fft.irfft(B,axis=1); mp=np.zeros((24,M)); mp[:,0]=c[:,0];mp[:,1:h]=2*c[:,1:h];mp[:,h]=c[:,h]
+    B=np.cos(np.arange(p.nh)[:,None]*th) # 24 x h+1
+    c=np.fft.irfft(B,axis=1); mp=np.zeros((p.nh,M)); mp[:,0]=c[:,0];mp[:,1:h]=2*c[:,1:h];mp[:,h]=c[:,h]
     ph=np.fft.rfft(mp,axis=1).imag
     fb=np.arange(N//2+1)*FS/N
     ii=lambda A:np.stack([np.interp(fb,f,a) for a in A])
@@ -99,7 +112,7 @@ def basis(N):
     gp=p.o['glottal_phase'];w=2*np.pi*fb/24000
     # ch[1+i]-=v, ch[-1-i]+=v  -> phase += 2 v sin(n w)
     gl=sum(2*gp[i]/(1+(i+1)/4)*np.sin((i+1)*w) for i in range(16))
-    return ii(B),ii(ph),np.cos(np.arange(12)[:,None]*thb),gl
+    return ii(B),ii(ph),np.cos(np.arange(p.nn)[:,None]*thb),gl
 def spec(hd,N):
     o=p.o;B,Ph,Bn,gl=basis(N)
     sv=np.array([3.]+[1.5/(1+.25*k) for k in range(1,24)]); sn=np.array([2.5]+[1.2/(1+.28*k) for k in range(1,12)])

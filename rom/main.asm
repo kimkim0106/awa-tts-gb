@@ -166,6 +166,138 @@ DoSynth::
  ret                  ; CF=0
 ; ===== 再生: 2つのパルス音源の音量を直接DACとして使う =====
 Play::
+IF WAVE
+; ===== 波形メモリ(CH3)と雑音(CH4)で鳴らす。声の周期の切れ目で設定を差し替える
+ di
+ ld a,$80
+ ldh [rNR52],a
+ ld a,$77
+ ldh [rNR50],a
+ ld a,$cc
+ ldh [rNR51],a
+ xor a
+ ldh [$ff1a],a
+ ldh [$ff1b],a
+ ldh [$ff20],a
+ ld a,$20
+ ldh [$ff1c],a
+ xor a
+ ldh [hOut+2],a
+ call MapBlk
+ ld h,a
+ ld l,0
+ ld a,[wPcmT]
+ ldh [hNT],a
+ ld a,[wPcmT+1]
+ ldh [hNT+1],a
+ xor a
+ ldh [rTMA],a
+ ldh [rTIMA],a
+ ldh [rIF],a
+ ld b,a               ; B=タイマーの桁上がり
+ ld d,a
+ ld e,a               ; DE=次に差し替える時刻
+ ld a,5
+ ldh [rTAC],a
+.wf ld a,l
+ or 22
+ ld l,a
+ ld c,[hl]            ; C=更新フラグ
+ and $e0
+ ld l,a
+ call WaitT
+ bit 0,c
+ jr z,.nw
+ xor a
+ ldh [$ff1a],a
+FOR I,16
+ ld a,[hl+]
+ ldh [$ff30+I],a
+ENDR
+ ld a,$80
+ ldh [$ff1a],a
+ jr .fq
+.nw ld a,l
+ add 16
+ ld l,a
+.fq ld a,[hl+]
+ ldh [$ff1d],a
+ ld a,[hl+]
+ ldh [$ff1e],a
+ push bc
+ ld a,[hl+]
+ ld c,a
+ ld a,[hl+]
+ ld b,a
+ ldh a,[hCGB]         ; 倍速中はタイマーも2倍
+ or a
+ jr z,.sp
+ sla c
+ rl b
+.sp ld a,e
+ add c
+ ld e,a
+ ld a,d
+ adc b
+ ld d,a
+ pop bc
+ bit 1,c
+ jr z,.nn
+ ld a,[hl+]
+ ldh [$ff21],a
+ ld a,[hl+]
+ ldh [$ff22],a
+ ld a,$80
+ ldh [$ff23],a
+.nn ld a,l
+ and $e0
+ add 32
+ ld l,a
+ jr nz,.nb2
+ inc h
+ ld a,h
+ and $0f
+ jr nz,.nb2
+ ldh a,[hOut+2]
+ inc a
+ ldh [hOut+2],a
+ call MapBlk
+ ld h,a
+ ld l,0
+.nb2 ld a,$10
+ ldh [rP1],a
+ ldh a,[rP1]
+ ldh a,[rP1]
+ bit 1,a
+ jr z,.wstop
+ ldh a,[hNT]
+ sub 1
+ ldh [hNT],a
+ ldh a,[hNT+1]
+ sbc 0
+ ldh [hNT+1],a
+ ld a,[hNT]
+ ld c,a
+ ldh a,[hNT+1]
+ or c
+ jp nz,.wf
+ call WaitT
+.wstop jp PlayEnd
+; 時刻 DE まで待つ (B:TIMA)
+WaitT: ldh a,[rIF]
+ and 4
+ jr z,.n
+ xor a
+ ldh [rIF],a
+ inc b
+.n ldh a,[rTIMA]
+ sub e
+ ld a,b
+ sbc d
+ bit 7,a
+ jr nz,WaitT
+ ret
+ENDC
  ld a,$80
  ldh [rNR52],a
  ld a,$77
@@ -260,7 +392,8 @@ Play::
  ld a,d
  or e
  jr nz,.frame
-.stop xor a
+.stop
+PlayEnd: xor a
  ldh [rTAC],a
  ldh [rNR52],a
  ldh [rIF],a
@@ -269,7 +402,7 @@ Play::
  ei
  ret
 
-SECTION "ui",ROMX,BANK[18]
+SECTION "ui",ROMX,BANK[B_UI]
 UiInit::
  ld hl,$8000
  ld bc,$2000
@@ -533,7 +666,19 @@ RamSize: call CartBanks       ; B=8KBバンク数
  or a
  ret
 ; ブロック数, 上限フレームT, 復号フレームの開始位置 (88T <= 4096n, 開始+T <= 64n)
-Limits: db 16
+Limits:
+IF WAVE               ; 1コマ32バイトなので先に音素84個ぶんを空けるだけでよい
+ db 16
+ dw 940,84
+ db 14
+ dw 812,84
+ db 8
+ dw 428,84
+ db 6
+ dw 300,84
+ db 0
+ENDC
+ db 16
  dw 736,288
  db 14
  dw 651,245

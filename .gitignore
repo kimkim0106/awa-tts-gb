@@ -2,6 +2,10 @@
 /awagb.gb
 /awagb.sym
 /awagb.map
+/awagb*.gb
+/awagb*.sym
+/awagb*.map
+/rom/model.inc
 /rom/gen.asm
 /rom/gfx.asm
 /rom/strings.h
