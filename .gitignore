@@ -13,8 +13,6 @@
 /rom/*.o
 /ref/dump
 /ref/dump.cpp
-/sbrun
-/out/
 *.wav
 # 環境
 /venv/

@@ -1,7 +1,13 @@
-# 重み → ROMテーブルと展開済み行列コード (RGBDS)
-from gbm4 import *
-import gbm4
-init()
+"""重み → ROMの表と、展開済みの行列コード (RGBDS)。rom/gen.asm と rom/model.inc を書き出す"""
+import re
+
+import numpy as np
+
+import model
+from common import ROOT
+from model import D, SMALL, WAVE, p, rnd
+
+model.init()
 out=[]
 def w(s): out.append(s)
 raw=lambda t:np.roll(np.asarray(t),-128,axis=-1)     # 符号付き index(-128..127) を生バイト順に
@@ -18,8 +24,8 @@ def lohi(name,a): db(name,a); db(None,np.asarray(a)>>8)
 PR=p.prior
 B=dict(TAB=1,RT=1,FRONT=2,UI=2,VOC=3,RES=4,RN=7,DEC=9,OUT=10,PH=12,OBP=12,CONV=9 if PR else 12,STDL=13,COS=14,MIX=15)
 P0=dict(DEC=0x40,OUT1=0x40,COS=0x40,RN=0x40)          # 決め打ちする表の先頭ページ
-if SMALL: B=dict(TAB=6,RT=3,FRONT=6,UI=6,VOC=6,RES=3,RN=3,DEC=1,OUT=2,PH=4,OBP=4,CONV=1 if PR else 4,STDL=5 if PR else 7,COS=5,MIX=6 if gbm4.WAVE else 7); P0['OUT1']=0x40+len(p.PH8[0][0])
-def sec(name,bank,align=None): w(f'SECTION "{name}",ROMX'+('[$4000]' if align==8 else ',' if 0 else '')+f',BANK[{bank}]'+(',ALIGN[8]' if align=='a' else ''))
+if SMALL: B=dict(TAB=6,RT=3,FRONT=6,UI=6,VOC=6,RES=3,RN=3,DEC=1,OUT=2,PH=4,OBP=4,CONV=1 if PR else 4,STDL=5 if PR else 7,COS=5,MIX=6 if WAVE else 7); P0['OUT1']=0x40+len(p.PH8[0][0])
+def sec(name,bank,align=None): w(f'SECTION "{name}",ROMX'+('[$4000]' if align==8 else '')+f',BANK[{bank}]'+(',ALIGN[8]' if align=='a' else ''))
 def macs(col,acc):
     """HL を acc に沿って進めながら積を足す。C=x E=-x"""
     cur=None
@@ -116,24 +122,23 @@ def prior_bank():
     w('OutBR:'); [db(None,row(k)) for k in range(56)]
 def add_bank():
     """倍音を1本足すコード。BC=余弦表(段の表:位相) D=1サンプルの進み E=位相の下位 hCorr=8サンプル毎の補正"""
-    sec('cost',B['COS'],8); [db(None,raw_(c)) for c in p.COS]
+    sec('cost',B['COS'],8); [db(None,c) for c in p.COS]
     w(f'SECTION "addh",ROMX,BANK[{B["COS"]}]')
-    if not gbm4.WAVE: w('AddHarm::\n ld hl,wV')
-    for b in range(7 if gbm4.WAVE else 0,11):
+    if not WAVE: w('AddHarm::\n ld hl,wV')
+    for b in range(7 if WAVE else 0,11):
         if b==7: w('AddHarm32::')      # 残り32サンプル分だけ
         w('\n'.join([' ld a,[bc]\n add [hl]\n ld [hl+],a\n ld a,c\n add d\n ld c,a']*8))
         if b<10: w(' ldh a,[hCorr]\n add e\n ld e,a\n ldh a,[hCorr+1]\n adc c\n ld c,a')
     w(' ret')
 def noise_bank():
     m=B['MIX']
-    if gbm4.WAVE:
+    if WAVE:
         sec('q4t',m,'a'); db('Q4T::',p.Q4); w(f'SECTION "wavtab",ROMX,BANK[{m}]'); db('NvT::',p.NV); db('Nr43T::',p.NR43)
     else:
         sec('nlt',m,8); [db(None,raw(l)) for l in p.NL]; db('TqT::',p.TQ)
         w(f'SECTION "nwave",ROMX,BANK[{m}]\nNwPtr::'); w(' dw '+','.join(f'NwDat+{608*i}' for i in range(len(p.NW))))
         w('NwDat:'); [db(None,np.concatenate([x,x[:96]])) for x in p.NW]
-    w(f'DEF KN EQU {p.KN}\nDEF NLN EQU {p.NLN}\nDEF NK EQU {p.NK}\nDEF HFV EQU {gbm4.HFV}\nDEF HFD EQU {gbm4.HFD}\nEXPORT KN,NLN,NK,HFV,HFD')
-raw_=lambda a:a
+    w(f'DEF KN EQU {p.KN}\nDEF NLN EQU {p.NLN}\nDEF NK EQU {p.NK}\nDEF HFV EQU {model.HFV}\nDEF HFD EQU {model.HFD}\nEXPORT KN,NLN,NK,HFV,HFD')
 def conv(name,Q,f,scale):
     w(name+'::')
     for d in range(D):
@@ -146,14 +151,14 @@ def conv(name,Q,f,scale):
             w(f' ldh a,[hTap+{j}]'+(f'\n or {(d&7)*32}' if d&7 else '')+f'\n ld e,a\n ld d,HIGH(wRing)+{d>>3}\n ld a,[de]'+('\n cpl\n inc a' if q<0 else '')+f'\n ld c,a\n ld b,MULP+{2*(abs(q)-1)}\n ld a,[bc]\n add l\n ld l,a\n inc b\n ld a,[bc]\n adc h\n ld h,a')
         w(f' ld a,{f[d]}\n call {scale}\n ldh [hX+{d}],a')
     w(' ret')
-# --- bank0: 乗算表
+# --- 乗算表 (バンク0)
 w('SECTION "mul",ROM0[$2200]\nMulTab::')
 for q in range(1,16): lohi(None,raw(np.arange(-128,128)*q))
 w('SECTION "sqr",ROM0[$1E00]\nSqTab::'); f=np.arange(512)**2//4; db(None,f); db(None,f>>8)
 w('SECTION "f2",ROM0'); 
 db('EncF2',p.fe2)
 w(' ALIGN 4\nSmQ::'); db(None,p.SM)
-# --- 1: norm表
+# --- 正規化と層ごとの倍率
 sec('tab',B['TAB'],'a'); lohi('SqM::',raw(p.sq)); db('RnI::',p.RNI); sec('bz',B['TAB'],'a'); [db('BZ::' if c==0 else None,p.BZ[:,c]) for c in range(3)]
 if not SMALL:
     for l in range(0,12,2): sec(f'rt{l}',B['RT']+l//2,8); [db(None,raw(p.rt[l+i])) for i in (0,1)]
@@ -174,12 +179,12 @@ w('SECTION "enc",ROM0'); conv('EncConv',p.edw,p.fe,'ScaleCt8'); matrix('EncW1',p
 for b in range((len(p.RN)+62)//63): sec(f'rn{b}',B['RN']+b,8); [db(None,raw(x)) for x in p.RN[b*63:b*63+63]]
 dec_banks(); out_banks(); add_bank(); noise_bank(); prior_bank()
 sec('ph',B['PH']); matrix('PhM',p.PH,'wAcc','hX'); matrix('PrM',p.PR,'wAcc2','hX',list(range(D,D+16))); dw('Emb::',p.EMB)
-dw('PhDB::',p.DB); db('DurT::',p.durt); w(f'DEF PHDB1 EQU {p.DB1&65535}\nDEF HOLDD EQU {gbm4.HOLD[0]}\nDEF HOLDN EQU {gbm4.HOLD[1]-1}\nEXPORT PHDB1,HOLDD,HOLDN')
+dw('PhDB::',p.DB); db('DurT::',p.durt); w(f'DEF PHDB1 EQU {p.DB1&65535}\nDEF HOLDD EQU {model.HOLD[0]}\nDEF HOLDN EQU {model.HOLD[1]-1}\nEXPORT PHDB1,HOLDD,HOLDN')
 sec('stdl',B['STDL']); dw('St0T::',p.ST0[:128])
 dw('DlT::',p.DL[:128]); dw('StepT::',p.STEP[:128]); dw('PosE::',p.POSe)
 sec('voct',B['VOC'],'a'); db('CompT::',255-p.comp); lohi('IncT::',raw(p.INC)); db('KofT::',raw(p.KOF)); lohi('WpT::',raw(p.WP)); db('NOfs::',p.NOFS); db('NMax::',p.NMAX)
-# --- 17: かな
-cpp=open('ref/awa_tts.cpp').read(); import re
+# --- かな → 音素
+cpp=open(f'{ROOT}/ref/awa_tts.cpp').read()
 idn={k:int(v) for k,v in re.findall(r'(ID_\w+)\s*=\s*(\d+)',cpp)}
 def arr(n):
     b=re.search(r'static const int8_t '+n+r'\[90\] = \{(.*?)\};',cpp,re.S)[1]; b=re.sub(r'//.*','',b)
@@ -188,7 +193,6 @@ K1,K2=arr('C1'),arr('C2'); assert len(K1)==len(K2)==90
 ID=lambda s:idn['ID_'+s]; J=lambda c:ord(c)-0x30A1
 combo={}
 def add(h,s,a,b): combo[(J(h),J(s))]=(ID(a),ID(b))
-for h,s_,v in [('ア','ァ',0)][:0]: pass
 Yo=dict(zip('ャュョェ','AUOE')); V5=dict(zip('ァィゥェォ','AIUEO'))
 for h,t in zip('キギシジチヂニヒビピミリ',['KY','GY','SH','J','CH','J','NY','HY','BY','PY','MY','RY']):
     for s,v in Yo.items(): add(h,s,t,v)
@@ -204,21 +208,11 @@ add('テ','ィ','T','I');add('デ','ィ','D','I');add('ト','ゥ','T','U');add('
 sec('kana',B['FRONT']); db('KanaA::',K1);db('KanaB::',K2); db('Combo::',[x for (h,s),(a,b) in combo.items() for x in (h,s,a,b)]+[255])
 d=np.arange(128); T64=lambda x:rnd(64*x)
 db('ExpD4::',T64(np.exp(-d/4)));db('ExpD2::',T64(np.exp(-d/2)));db('ExpQ::',T64(.2+.8*np.exp(-d/5)))
-SPEC='ァアィイゥウェエォオカガキギクグケゲコゴサザシジスズセゼソゾタダチヂッツヅテデトドナニヌネノハバパヒビピフブプヘベペホボポマミムメモャヤュユョヨラリルレロヮワヰヱヲンヴヵヶヷヸヹヺ'
-EXTRA={'ー':90,"'":91,'/':92,'、':93,'。':94,'?':95,'!':96}
-def tokens(t):
-    r=[]
-    for c in t:
-        o_=ord(c)
-        if 0x3041<=o_<=0x3096: c=chr(o_+0x60)
-        r.append(EXTRA[c] if c in EXTRA else ord(c)-0x30A1)
-    return r
 def flags(id):
     vl={idn['ID_'+x] for x in 'K S T H P F SH CH TS KY HY PY FY TY KW'.split()}; fr={idn['ID_'+x] for x in 'S SH H F HY FY'.split()}
     asp={idn['ID_'+x] for x in 'S SH H F CH TS T K P HY KY PY TY'.split()}|set(range(13,18))
     br={1,2,3,5,6,7};maj={5,2,6,7};me=set(range(8,18))|{35,36}
     return (id in vl)|(id in fr)<<1|(id in asp)<<2|(id in br)<<3|(id in maj)<<4|(id in me)<<5|(8<=id<=12)<<6|(13<=id<=17)<<7
 db('PhF::',[flags(i) for i in range(56)])
-if __name__=='__main__':
-    open('rom/model.inc','w').write(f'DEF ND EQU {D}\nDEF EK EQU {p.edw.shape[1]}\nDEF PRIOR EQU {int(p.prior)}\nDEF WAVE EQU {int(gbm4.WAVE)}\nDEF ROT EQU {gbm4.ROT}\nDEF FT EQU {gbm4.FT}\nDEF SMALL EQU {int(SMALL)}\nDEF RNN EQU {len(p.RN)}\nDEF CSH EQU {p.CSH}\n'+''.join(f'DEF B_{k} EQU {v}\n' for k,v in B.items()))
-    open('rom/gen.asm','w').write('INCLUDE "defs.inc"\n'+'\n'.join(out)+'\n'); print(len(out),'lines',len(combo),'combos')
+open(f'{ROOT}/rom/model.inc','w').write(f'DEF ND EQU {D}\nDEF EK EQU {p.edw.shape[1]}\nDEF PRIOR EQU {int(p.prior)}\nDEF WAVE EQU {int(WAVE)}\nDEF ROT EQU {model.ROT}\nDEF FT EQU {model.FT}\nDEF SMALL EQU {int(SMALL)}\nDEF RNN EQU {len(p.RN)}\nDEF CSH EQU {p.CSH}\n'+''.join(f'DEF B_{k} EQU {v}\n' for k,v in B.items()))
+open(f'{ROOT}/rom/gen.asm','w').write('INCLUDE "defs.inc"\n'+'\n'.join(out)+'\n')

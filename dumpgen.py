@@ -1,3 +1,4 @@
+"""元のエンジンに、重みと途中の値を書き出す処理を足した ref/dump.cpp を作る"""
 s=open('ref/awa_tts.cpp').read()
 h='static bool synthesize_pcm(const Model& M'
 s=s.replace(h,'''static FILE* DF;static void dmp(const char*n,const void*p,int c){int l=std::strlen(n);std::fwrite(&l,4,1,DF);std::fwrite(n,1,l,DF);std::fwrite(&c,4,1,DF);std::fwrite(p,4,c,DF);}

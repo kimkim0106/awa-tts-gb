@@ -54,13 +54,30 @@ MODEL=754b ./build.sh gen               # PCM版
 ## 中身
 
 - `rom/`: アセンブリ
-- `gen.py`: モデルの重みから、計算用の表と行列計算のコードを生成
-- `gbm*.py`: ROMと同じ計算をする参照モデル
+- `model.py`: ROMと同じ計算をする参照モデル
+- `gen.py`: `model.py` の値から、計算用の表と行列計算のコードを生成
 - `calib.py`: 8bit計算の倍率を測る(モデルを変えたとき)
 - `gfx.py`: 画面の文字。変更には非公開の utf8_text と bdf2gb が必要なので、変換済みの `rom/gfx.asm` を同梱
-- `test.py` `t_*.py`: ROMをSameBoyのコアで動かし、参照モデルと照合する(`./sbbuild.sh` のあと `sh all.sh`。`/Applications/SameBoy.app` のブートROMを使う)
+- `tests/`: ROMをSameBoyのコアで動かし、参照モデルと照合する
+
+## テスト
+
+macOS用。`/Applications/SameBoy.app` のブートROMを使う。`MODEL` などの変数は、ビルドしたときと同じものを付ける。
+
+```sh
+./tests/build_runner.sh                                      # 初回だけ
+MODEL=754b VOICE=wave venv/bin/python tests/check.py         # ROMの出力を参照モデルと照合
+MODEL=754b VOICE=wave venv/bin/python tests/front.py         # かなの読み取り
+MODEL=754b VOICE=wave venv/bin/python tests/margin.py        # 桁あふれの余裕
+MODEL=754b VOICE=wave venv/bin/python tests/quality.py       # 元の音声との差
+MODEL=754b VOICE=wave venv/bin/python tests/prof.py          # 処理ごとの時間
+```
+
+## 参考
 
 FFTを使わない合成と波形メモリ音源での再生は、awa-tts の Tier 1 / Tier 2 を参考にした。
+
+ここに至るまでの経緯と実測の数字は [docs/history.md](docs/history.md) にある。
 
 ## ライセンス
 

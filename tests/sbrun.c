@@ -29,7 +29,7 @@ int main(int c,char**v){ // rom model(dmg|cgb) bootdir
   else if(!strcmp(cmd,"dump")){char f[512];scanf("%u %x %u %511s",&bk,&a,&n,f);FILE*o=fopen(f,"wb");for(unsigned i=0;i<n;i++){fputc(rd(bk+(a>=0xA000&&a<0xC000?i>>13:0),a>=0xA000&&a<0xC000?0xA000+((a-0xA000+i)&0x1fff):a+i),o);}fclose(o);}
   else if(!strcmp(cmd,"shot")){char f[512];scanf("%511s",f);GB_set_rendering_disabled(&gb,false);double t=0;while(t<8388608/15.)t+=GB_run(&gb);GB_set_rendering_disabled(&gb,true);FILE*o=fopen(f,"wb");fprintf(o,"P6 160 144 255\n");for(int i=0;i<160*144;i++)fwrite(&px[i],3,1,o);fclose(o);}
   else if(!strcmp(cmd,"audio")){char f[512];scanf("%511s",f);if(af)fclose(af);af=strcmp(f,"off")?fopen(f,"wb"):0;}
-  else if(!strcmp(cmd,"prof")){FILE*o=fopen("out/prof.txt","w");for(int i=0;i<64*0x4000;i++)if(prof[i])fprintf(o,"%x %x %.0f\n",i>>14,(i&0x3fff)|(i>>14?0x4000:0),prof[i]);fclose(o);}
+  else if(!strcmp(cmd,"prof")){FILE*o=fopen(getenv("SB_PROF"),"w");for(int i=0;i<64*0x4000;i++)if(prof[i])fprintf(o,"%x %x %.0f\n",i>>14,(i&0x3fff)|(i>>14?0x4000:0),prof[i]);fclose(o);}
   else if(!strcmp(cmd,"raw")){char f[512];scanf("%u %511s",&n,f);size_t sz;uint16_t q;uint8_t*p=GB_get_direct_access(&gb,n?GB_DIRECT_ACCESS_RAM:GB_DIRECT_ACCESS_CART_RAM,&sz,&q);FILE*o=fopen(f,"wb");if(p)fwrite(p,1,sz,o);fclose(o);} // 0=カートリッジRAM 1=WRAM 全体
   else if(!strcmp(cmd,"pc")){printf("pc %04x\n",GB_get_registers(&gb)->pc);}
   fflush(stdout);
