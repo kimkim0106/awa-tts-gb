@@ -7,7 +7,6 @@
 /awagb*.map
 /rom/model.inc
 /rom/gen.asm
-/rom/gfx.asm
 /rom/strings.h
 /rom/font.c
 /rom/font.h

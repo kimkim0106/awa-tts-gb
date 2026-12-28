@@ -1,4 +1,9 @@
-# awagb — awa-tts をゲームボーイで動かす試作
+# awagb — ゲームボーイで動くニューラル音声合成
+
+日本語の超小型音声合成 [awa-tts](https://github.com/sizumita/awa-tts) のモデル(754バイト / 2KB)を、ゲームボーイ本体のCPUだけで動かすROM。
+ひらがなを入力して START を押すと、その場で計算して喋る。録音音声は入っていない。
+
+おすすめは754バイトモデル+波形メモリ音源の `MODEL=754b VOICE=wave ./build.sh gen`(`awagb754w.gb`)。ゲームボーイカラーの実機で動作を確認している。初代は実機未確認。
 
 | ROM | 音声モデル | 発話1秒あたりの合成時間 (カラー / 初代) |
 |---|---|---|
@@ -39,7 +44,9 @@
 ゼロFFTと波形メモリ音源の発想は awa-tts の Tier 1 / Tier 2 から。
 
 ## 作り直し方
-必要なもの: RGBDS 1.0系、clang、uv、bdf2gb、隣のフォルダの `../utf8_text`
+必要なもの: RGBDS 1.0系、clang、uv
+
+画面の文字は変換済みの `rom/gfx.asm` を同梱している。画面の文言や字を変えるときだけ、別途 utf8_text と bdf2gb(どちらも現在は非公開)が必要
 
 ```sh
 ./setup.sh        # 初回だけ
@@ -59,6 +66,11 @@ VOICE=wave ./build.sh gen    # 波形メモリ音源で鳴らす版 (ファイ�
   `./sbbuild.sh` でランナーを作り(初回はソースを取得)、`sh all.sh` で実行。`SB_RAM=32768` のようにカートリッジRAMの容量を変えて試せる(0も可)。ブートROMは /Applications/SameBoy.app のものを使う
 
 ## 権利
-モデルと元コードは sizumita/awa-tts (Apache License 2.0、`ref/LICENSE`)。
-画面の文字は美咲ゴシック第2 (Copyright (C) 2002-2021 Num Kadoma、改変・商用を問わず自由に再配布可、無保証。`font/misaki.txt`)。
-字の抽出とタイル化には utf8_text の `tools/gen_font.py` と bdf2gb を使う(既定は `../utf8_text`、環境変数 `UTF8_TEXT` で変更可)。
+Apache License 2.0 (`LICENSE`)。次のものを含む、または元にしている。
+
+- **[sizumita/awa-tts](https://github.com/sizumita/awa-tts)** (Apache License 2.0、`ref/LICENSE`)
+  - `ref/awa_tts.cpp` と `ref/*.k2fn` `ref/*.a5v2` は awa-tts のソースとモデルそのもの(無改変)
+  - ROM・参照モデル・`rom/front.asm` は、これをゲームボーイ向けの整数演算に書き直したもの
+- **[美咲フォント](https://littlelimit.net/misaki.htm)** 美咲ゴシック第2 (Copyright (C) 2002-2021 Num Kadoma)。改変・商用を問わず自由に再配布可、無保証(`font/misaki.txt`)
+
+このプロジェクトは任天堂および awa-tts の公式のものではない。
