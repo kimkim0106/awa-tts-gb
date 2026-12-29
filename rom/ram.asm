@@ -37,6 +37,10 @@ wLast:: ds ND         ; 最後に声の形を計算したコマの復号出力
 IF PRIOR
 wLastId:: db
 ENDC
+IF COART
+wIdw:: ds 5           ; 前後2コマの音素番号 (中央が今のコマ)
+ ASSERT HIGH(wIdw)==HIGH(wIdw+5)
+ENDC
  ds 192-(@-wMisc)
 wV:: ds 128           ; 合成中の1コマ (88サンプル)
 wN:: ds 128

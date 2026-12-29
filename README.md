@@ -49,9 +49,11 @@ RGBDS 1.0系、clang、uv が必要。
 ./setup.sh                              # 初回だけ
 MODEL=754b VOICE=wave ./build.sh gen    # 波形メモリ版
 MODEL=754b ./build.sh gen               # PCM版
+MODEL=252b VOICE=wave ./build.sh gen    # 252バイトモデルの波形メモリ版
 ```
 
-`MODEL` を省くと2KBモデル、`SMALL=1` を付けると128KBのROMになる(波形メモリ版のみ確認済み)。
+`MODEL` は `754b`、`252b`、`2kb`(省いたとき)から選ぶ。`252b` は awa-tts で実験扱いのモデルで、合成は754バイト版より約1割速い。
+`SMALL=1` を付けると128KBのROMになる(波形メモリ版のみ確認済み)。
 
 ## 中身
 

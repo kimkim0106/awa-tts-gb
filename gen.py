@@ -22,9 +22,9 @@ def dw(name,a):
 def lohi(name,a): db(name,a); db(None,np.asarray(a)>>8)
 # ROMバンクの割当 (256KB = バンク1〜15)。ページ番号を決め打ちする表は $4000 から、rt の空きに小物を入れる
 PR=p.prior
-B=dict(TAB=1,RT=1,FRONT=2,UI=2,VOC=3,RES=4,RN=7,DEC=9,OUT=10,PH=12,OBP=12,CONV=9 if PR else 12,STDL=13,COS=14,MIX=15)
+B=dict(TAB=1,RT=1,FRONT=2,UI=2,VOC=3,RES=4,RN=7,DEC=9,OUT=10,PH=12,OBP=13 if p.coart else 12,CONV=9 if PR else 12,STDL=12 if p.coart else 13,COS=14,MIX=15)
 P0=dict(DEC=0x40,OUT1=0x40,COS=0x40,RN=0x40)          # 決め打ちする表の先頭ページ
-if SMALL: B=dict(TAB=6,RT=3,FRONT=6,UI=6,VOC=6,RES=3,RN=3,DEC=1,OUT=2,PH=4,OBP=4,CONV=1 if PR else 4,STDL=5 if PR else 7,COS=5,MIX=6 if WAVE else 7); P0['OUT1']=0x40+len(p.PH8[0][0])
+if SMALL: B=dict(TAB=6,RT=3,FRONT=6,UI=6,VOC=6,RES=3,RN=3,DEC=1,OUT=2,PH=2 if p.coart else 4,OBP=4,CONV=1 if PR else 4,STDL=5 if PR else 7,COS=5,MIX=6 if WAVE else 7); P0['OUT1']=0x40+len(p.PH8[0][0])
 def sec(name,bank,align=None): w(f'SECTION "{name}",ROMX'+('[$4000]' if align==8 else '')+f',BANK[{bank}]'+(',ALIGN[8]' if align=='a' else ''))
 def macs(col,acc):
     """HL を acc に沿って進めながら積を足す。C=x E=-x"""
@@ -110,13 +110,19 @@ def out_banks():
         if b==0:
             by=lambda a:[int(x)>>s&255 for x in a for s in (0,8)]
             row=lambda k:by(p.OUTBP[k][:33]&65535)+[int(x) for x in p.PHBP[k]]+[0]*33+by(p.OUTBP[k][66:77]&65535)
-            if not p.prior: db('OutB::',row(0))
+            if p.coart: db('OutB::',by(p.OUTB[:33]&65535)+[0]*66+by(p.OUTB[66:77]&65535))
+            elif not p.prior: db('OutB::',row(0))
         w(f'OutM{b+1}::')
         for i in range(D//2):
             w(f' ldh a,[hX+{D//2*b+i}]\n or a\n jp z,.s{i}\n{XN}'); macs(p.OUT[D//2*b+i],'wAcc'); macs8(K[i],'wAcc+66',op); w(f'.s{i}:')
         w(' ret')
 def prior_bank():
     if not p.prior: return
+    if p.coart:          # 音素ごとに 位相33, 声33, 雑音10。割合ごとの表で掛けて足す
+        w(f'SECTION "mxt",ROMX,BANK[{B["OBP"]}],ALIGN[8]\nMxT::'); [lohi(None,raw(t)) for t in p.MX]
+        w(f'SECTION "outpr",ROMX,BANK[{B["OBP"]}]\nPrPtr::\n dw '+','.join(f'PrRow+{76*k}' for k in range(56)))
+        w('PrRow:'); [db(None,[*p.PHBP[k],*p.PR8[k][:33],*p.PR8[k][66:76]]) for k in range(56)]
+        db('MixC::',p.MIXC*5); db('MixK::',model.MIX); return
     sec('outbp',B['OBP'],'a'); w('OutBP::'); w(' dw '+','.join(f'OutBR+{154*k}' for k in range(56)))
     row=lambda k:[int(x)>>s&255 for x in p.OUTBP[k][:33]&65535 for s in (0,8)]+[int(x) for x in p.PHBP[k]]+[0]*33+[int(x)>>s&255 for x in p.OUTBP[k][66:77]&65535 for s in (0,8)]
     w('OutBR:'); [db(None,row(k)) for k in range(56)]
@@ -214,5 +220,5 @@ def flags(id):
     br={1,2,3,5,6,7};maj={5,2,6,7};me=set(range(8,18))|{35,36}
     return (id in vl)|(id in fr)<<1|(id in asp)<<2|(id in br)<<3|(id in maj)<<4|(id in me)<<5|(8<=id<=12)<<6|(13<=id<=17)<<7
 db('PhF::',[flags(i) for i in range(56)])
-open(f'{ROOT}/rom/model.inc','w').write(f'DEF ND EQU {D}\nDEF EK EQU {p.edw.shape[1]}\nDEF PRIOR EQU {int(p.prior)}\nDEF WAVE EQU {int(WAVE)}\nDEF ROT EQU {model.ROT}\nDEF FT EQU {model.FT}\nDEF SMALL EQU {int(SMALL)}\nDEF RNN EQU {len(p.RN)}\nDEF CSH EQU {p.CSH}\n'+''.join(f'DEF B_{k} EQU {v}\n' for k,v in B.items()))
+open(f'{ROOT}/rom/model.inc','w').write(f'DEF ND EQU {D}\nDEF EK EQU {p.edw.shape[1]}\nDEF PRIOR EQU {int(p.prior)}\nDEF COART EQU {int(p.coart)}\nDEF WAVE EQU {int(WAVE)}\nDEF ROT EQU {model.ROT}\nDEF FT EQU {model.FT}\nDEF SMALL EQU {int(SMALL)}\nDEF RNN EQU {len(p.RN)}\nDEF CSH EQU {p.CSH}\n'+''.join(f'DEF B_{k} EQU {v}\n' for k,v in B.items()))
 open(f'{ROOT}/rom/gen.asm','w').write('INCLUDE "defs.inc"\n'+'\n'.join(out)+'\n')

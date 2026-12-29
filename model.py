@@ -6,7 +6,7 @@ ROMの表とコードは gen.py がここの値から作り、tests/ がROMの�
   init()            重みを読み、表に使う定数を p に用意する
   run(ids, pros)    音素列 → 音声。途中の値は dbg に入る
 
-環境変数: MODEL=2kb/754b  VOICE=wave  SMALL=1  SIZE='{"rn":16,...}'
+環境変数: MODEL=2kb/754b/252b  VOICE=wave  SMALL=1  SIZE='{"rn":16,...}'
 """
 import json
 import os
@@ -16,7 +16,7 @@ import numpy as np
 from common import MODEL, ROOT, dump
 
 # ---- 単位と大きさ
-D = {'2kb': 22, '754b': 16}[MODEL]   # ネットワークの幅
+D = {'2kb': 22, '754b': 16, '252b': 12}[MODEL]   # ネットワークの幅
 R1 = 27                              # 正規化後の 1.0 (8bit)
 HQ = 32 * R1                         # 層の間の 1.0 (16bit)
 FS, HOP = 8192, 88                   # PCM版の標本化周波数と、1コマの標本数
@@ -34,10 +34,11 @@ if SMALL:
     KNOB.update(rn=16, rt=16, rs=1, ph=5, cos=4)
 KNOB.update(json.loads(os.environ.get('SIZE') or '{}'))
 
-HOLD = (90, 3)       # 声の形の使い回し: 差がこれ以下なら、最大 (後ろの値-1) コマまで。(0,1) なら毎コマ計算
+HOLD = ({'252b': 30}.get(MODEL, 90), 3)       # 声の形の使い回し: 差がこれ以下なら、最大 (後ろの値-1) コマまで。(0,1) なら毎コマ計算
 HFV, HFD = 24, 22    # 高域の雑音: 声より 24/16 nat 下までなら使う / 帯域内より 22/16 nat 以上強ければ専用の形にする
 ROT = 18             # 波形メモリ版: 波形の開始位置 (1/32周期)。差し替えの瞬間が目立たないよう、0付近から始める
 FT = 2816            # 波形メモリ版: 1コマの長さ (262144Hzのタイマーで)
+MIX = np.array([[2, 4, 4, 4, 2], [1, 3, 8, 3, 1], [0, 2, 12, 2, 0]])    # 下地を前後2コマと混ぜる割合 (/16)。母音など/その他/破裂音など
 WGAIN = 3.0          # 波形メモリ版: 4bitにするときの増幅
 
 S8 = np.arange(-128, 128)
@@ -69,8 +70,8 @@ def wrap8(x):
 
 # ==== 定数の準備 ====
 
-def intify(w, axis):
-    """重みを、組ごとに 整数q × 倍率 へ戻す。axis: None=全体 0=列ごと 1=行ごと"""
+def intify(w, axis, near=False):
+    """重みを、組ごとに 整数q × 倍率 へ戻す。axis: None=全体 0=列ごと 1=行ごと。near=戻せなければ15段階で近似"""
     w = w.astype(float)
     q = np.zeros(w.shape, int)
     if axis is None:
@@ -91,7 +92,8 @@ def intify(w, axis):
             if np.abs(r - np.round(r)).max() < 2e-3 * k / k**0.5 + 1e-3:
                 break
         else:
-            raise ValueError('整数に戻せない重み')
+            if not near:
+                raise ValueError('整数に戻せない重み')
         q[g] = np.round(r).astype(int)
         scale.append(mx / k)
     return q, np.array(scale)
@@ -135,23 +137,30 @@ def init_norm():
 def init_encoder():
     """音素ごとに動く部分。回数が少ないので16bitの積和"""
     o = p.o
-    p.edw, sdw = intify(o['edw'], 1)
+    p.edw, sdw = intify(o['edw'], 1, o['coart'])
     p.ew1, sw1 = intify(o['ew1'], None)
     p.ew2, sw2 = intify(o['ew2'], 0)
     p.fe = rnd(sdw * 256)
-    p.fe2 = rnd(sw2 * sw1[0] * (8 * HQ * 32 / R1))
+    f2 = sw2 * sw1[0] * (8 * HQ * 32 / R1)
+    n = np.maximum(np.ceil(f2 / 255), 1).astype(int)    # 倍率が8bitに収まらない列は、整数側を大きくする
+    p.ew2 = p.ew2 * n
+    p.fe2 = rnd(f2 / n)
     assert max(p.fe.max(), p.fe2.max()) < 256
 
 
 def init_decoder():
     """コマごとに動く部分。積を表の段階で丸め、8bitで足す。最終値が±127に収まる倍率は calib.py で測る"""
     o = p.o
-    dw, sdw = intify(o['ddw'], 1)
+    if o['coart']:
+        dw = o['ddw'].astype(float)                     # 固定の小数なので、そのまま代表値にまとめる
+    else:
+        dw, sdw = intify(o['ddw'], 1)
+        dw = dw * sdw[:, None]
     w1, sw1 = intify(o['dw1'], None)
     w2, sw2 = intify(o['dw2'], 0)
     cal = json.load(open(f'{ROOT}/calib_{MODEL}.json'))
     CS, AS, amax = cal['CS'], cal['AS'], np.array(cal['amax'], float)
-    p.C8, p.C8k = snap(dw * sdw[:, None] / CS, KNOB['conv'])
+    p.C8, p.C8k = snap(dw / CS, KNOB['conv'])
     p.W18, p.W18k = snap(w1 / AS * CS, KNOB['w1'])
     g = 112. / amax * AS / 8
     back = sw2 * sw1[0] * 8 * HQ / R1 * AS / 8 / g      # 足し戻すときの倍率
@@ -194,24 +203,35 @@ def init_phoneme():
     p.BZ = np.stack([rnd((1 - r)**2 * 255), rnd(2 * r * (1 - r) * 255), rnd(r * r * 255)], 1)
 
 
-def basis():
-    """33ビン(0〜4096Hz)の対数振幅と最小位相を、ケプストラム係数の線形写像で"""
+def mel(f):
+    """周波数 → メル軸の位置 (12kHz で 1)"""
+    return np.log1p(f / 700) / np.log1p(12000 / 700)
+
+
+def spectrum(curve):
+    """周波数 → 対数振幅の曲線(行ごと)から、33ビン(0〜4096Hz)の対数振幅と最小位相を求める"""
     M = 2048
     h = M // 2
     f = np.arange(h + 1) * 12000 / h
-    mel = lambda x: np.log1p(x / 700) / np.log1p(12000 / 700) * np.pi
-    B = np.cos(np.arange(p.nh)[:, None] * mel(f))
+    B = curve(f)
     c = np.fft.irfft(B, axis=1)
-    mp = np.zeros((p.nh, M))
+    mp = np.zeros((len(B), M))
     mp[:, 0] = c[:, 0]
     mp[:, 1:h] = 2 * c[:, 1:h]
     mp[:, h] = c[:, h]
     ph = np.fft.rfft(mp, axis=1).imag
     fb = np.arange(33) * FS / 64
     at = lambda A: np.stack([np.interp(fb, f, a) for a in A])
+    return at(B), at(ph)
+
+
+def basis():
+    """ケプストラム係数から、声の対数振幅と最小位相、雑音の対数振幅への線形写像"""
+    B, Ph = spectrum(lambda f: np.cos(np.arange(p.nh)[:, None] * (mel(f) * np.pi)))
+    fb = np.arange(33) * FS / 64
     w = 2 * np.pi * fb / 24000
     glottal = sum(2 * p.o['glottal_phase'][i] / (1 + (i + 1) / 4) * np.sin((i + 1) * w) for i in range(16))
-    return at(B), at(ph), np.cos(np.arange(p.nn)[:, None] * mel(fb)), glottal
+    return B, Ph, np.cos(np.arange(p.nn)[:, None] * (mel(fb) * np.pi)), glottal
 
 
 def init_output():
@@ -229,11 +249,11 @@ def init_output():
     shapes = np.array(json.load(open(f'{ROOT}/noise_shapes.json')))
     p.NK = len(shapes)
     fh = np.arange(4000, 12001, 125.)
-    Bh = np.cos(np.arange(p.nn)[:, None] * np.log1p(fh / 700) / np.log1p(12000 / 700) * np.pi).mean(1)
+    Bh = np.cos(np.arange(p.nn)[:, None] * mel(fh) * np.pi).mean(1)
     high = np.interp(np.arange(17), [0, 6, 9, 12, 14, 16], [-4, -3, -1.2, .4, .9, .8])
     high -= .5 * np.log(np.exp(2 * high).mean())
     Sc = shapes - shapes.mean(1, keepdims=True)
-    SU = 12.                                            # 得点の単位
+    SU = 5. if o['coart'] else 12.                      # 得点の単位。混ぜるモデルは下地を8bitで持つので粗くする
     nb = nmean @ Bn + level
     bp = mean @ Ph + glottal
     p.OUT = rnd(np.concatenate([
@@ -246,13 +266,28 @@ def init_output():
     W = (Wv @ Ph) * 256 / 2 / np.pi / R1
     W = np.where(np.abs(W) * 127 < .5, 0, W)
     p.PH8 = [snap(W[:D // 2], KNOB['ph']), snap(W[D // 2:], KNOB['ph'])]
-    # 音素ごとの声の形の下地 (754バイトモデル)。ないモデルでは全部同じ
-    pv, pn = o['prior'][:, :p.nh], o['prior'][:, p.nh:]
-    p.prior = bool(o['prior'].any())
-    p.OUTBP = bias[None] + rnd(np.concatenate([
-        pv @ B * 16, np.zeros((56, 33)), (pn @ Bn) @ Sc.T * SU, (pn @ Bn).mean(1, keepdims=True) * 16,
-        (pn @ Bh[:, None]) * 16, np.zeros((56, 1))], 1) * f)
-    p.PHBP = rnd((np.angle(np.exp(1j * bp)) + pv @ Ph) * 256 / 2 / np.pi) & 255
+    # 音素ごとの声の形の下地 (754/252バイトモデル)。ないモデルでは全部同じ
+    p.coart = o['coart']
+    if p.coart:                                         # メル軸に等間隔の表で渡される
+        curve = lambda t, f: np.stack([np.interp(mel(f), np.linspace(0, 1, t.shape[1]), x) for x in t])
+        pvB, pvPh = spectrum(lambda f: curve(o['prior_sh64'], f))
+        pnB, pnH = curve(o['prior_sn32'], np.arange(17) * 256.), curve(o['prior_sn32'], fh).mean(1)
+    else:
+        pv, pn = o['prior'][:, :p.nh], o['prior'][:, p.nh:]
+        pvB, pvPh, pnB, pnH = pv @ B, pv @ Ph, pn @ Bn, pn @ Bh
+    p.prior = p.coart or bool(o['prior'].any())
+    prior = np.concatenate([pvB * 16, np.zeros((56, 33)), pnB @ Sc.T * SU, pnB.mean(1, keepdims=True) * 16,
+                            pnH[:, None] * 16, np.zeros((56, 1))], 1)
+    p.OUTB = bias
+    p.OUTBP = bias[None] + rnd(prior * f)
+    p.PHBP = rnd((np.angle(np.exp(1j * bp)) + pvPh) * 256 / 2 / np.pi) & 255
+    if p.coart:                                         # 8bitで持ち、割合ごとの表で掛けて足す
+        p.PR8 = rnd(prior)
+        assert np.abs(p.PR8).max() < 128, np.abs(p.PR8).max()
+        p.MX = np.stack([rnd(S8 * k * f / 16) for k in range(1, 17)])
+        p.MIXC = np.ones(56, int)
+        p.MIXC[[*range(8, 13), 24, *range(28, 32), 35, 45, 46, 47]] = 0
+        p.MIXC[[18, 19, 22, 23, 26, 27, 33, 36, *range(38, 42), 43, 44, *range(49, 53)]] = 2
     shapes = np.concatenate([shapes, [high]])
     p.NMAX = rnd(shapes.max(1) * 16)                    # 形ごとの 平均→最大, 平均→実効値
     p.NOFS = rnd(-shapes.mean(1) * 16)
@@ -261,7 +296,7 @@ def init_output():
 
 def init_voice(shapes):
     """倍音と雑音の表"""
-    AMAX, AT = 930, 112.
+    AMAX, AT = 800 if p.coart else 930, 112.            # 252バイトモデルは波形の山が高いので控えめに
     per = 2**(-(S8 + 64) / 128 * np.log2(np.e)) * FS / 200           # 抑揚 → 周期[標本]
     p.INC = rnd(65536 / per)                                         # 1標本の位相の進み (65536=1周)
     # 倍音の振幅 = 2*64*AMAX/周期/128 * e^(-減衰/16)。段 k の表は AT*e^(-k/8) (cos=4 なら /4)
@@ -400,6 +435,24 @@ def expand(ids, ph, dur, q):
     return np.array(frames), np.array(pitch), np.array(fid)
 
 
+def blend(fid):
+    """出力の下地。前後2コマの音素の下地を混ぜる。割合は中央の音素で決まり、同じ音素が続く分はまとめる"""
+    if not p.coart:
+        return p.OUTBP[fid]
+    T = len(fid)
+    out = np.tile(p.OUTB, (T, 1))
+    for t in range(T):
+        around = fid[np.clip(np.arange(t - 2, t + 3), 0, T - 1)]
+        share = 0
+        for i in range(5):
+            share += int(MIX[p.MIXC[fid[t]], i])
+            if i == 4 or around[i + 1] != around[i]:
+                if share:
+                    out[t] += p.MX[share - 1][p.PR8[around[i]] + 128]
+                share = 0
+    return out
+
+
 def pick(hd, fid):
     """声の形を計算し直すコマを選ぶ。戻り値: コマごとの、使う計算結果の番号"""
     src = np.zeros(len(hd), int)
@@ -504,7 +557,7 @@ def run(ids, pros, dbg=None, fdur=None):
     hd = decoder(norm(h) * 32)
     # 出力の行列
     src = pick(hd, fid if p.prior else None)
-    z = hd @ p.OUT + p.OUTBP[fid]
+    z = hd @ p.OUT + blend(fid)
     note('z', z)
     zk = z >> KOUT
     amp = np.clip(zk[:, :33], -112, 112)

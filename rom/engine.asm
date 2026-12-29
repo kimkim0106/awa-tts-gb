@@ -711,7 +711,11 @@ Synth::
  xor a
  ldh [hTt],a
  ldh [hTt+1],a
-.vo ldh a,[hTt]
+.vo
+IF COART
+ call IdWin
+ENDC
+ ldh a,[hTt]
  ld e,a
  ldh a,[hTt+1]
  ld d,a
@@ -734,7 +738,7 @@ ENDC
  inc e
  dec b
  jr nz,.cy
-IF PRIOR              ; 音素ごとの下地
+IF PRIOR && !COART     ; 音素ごとの下地
  BANKSW BANK(OutBP)
  ldh a,[hId]
  add a
@@ -754,6 +758,9 @@ ENDC
  inc e
  dec b
  jr nz,.cb
+IF COART
+ FAR Blend
+ENDC
  FAR OutM1
  FAR OutM2
  BANKSW BANK(VocF0)
@@ -788,6 +795,57 @@ ENDC
  ldh a,[hT+1]
  ld [wPcmT+1],a
  ret
+IF COART
+; 前後2コマの音素番号 wIdw を1コマ進める。端は端の音素で埋める
+IdWin: ldh a,[hTt]
+ ld hl,hTt+1
+ or [hl]
+ jr nz,.next
+ ld de,0
+ call .get
+ ld hl,wIdw+1
+ ld [hl+],a
+ ld [hl+],a
+ ld [hl+],a           ; 先頭のコマでは、このあと1つ詰めると [0,0,0,1,2] になる
+ ld de,1
+ call .clip
+ ld [wIdw+4],a
+.next ld hl,wIdw+1
+ ld de,wIdw
+ ld b,4
+.s ld a,[hl+]
+ ld [de],a
+ inc e
+ dec b
+ jr nz,.s
+ ldh a,[hTt]
+ add 2
+ ld e,a
+ ldh a,[hTt+1]
+ adc 0
+ ld d,a
+ call .clip
+ ld [wIdw+4],a
+ ret
+.clip ld hl,hT         ; DE を最後のコマまでに抑えて読む
+ ld a,e
+ sub [hl]
+ inc hl
+ ld a,d
+ sbc [hl]
+ jr c,.get
+ ldh a,[hT]
+ ld e,a
+ ldh a,[hT+1]
+ ld d,a
+ dec de
+.get call FramePtr
+ ld a,l
+ or 62
+ ld l,a
+ ld a,[hl]
+ ret
+ENDC
 ; 前に計算したコマからの変化が小さければ CF=1 (使い回す)。計算するときは wLast を更新
 HoldChk: ldh a,[hHold]
  or a
@@ -858,7 +916,22 @@ ENDR
  pop de
  add hl,de
  ret
+ELIF ND==12
+ push hl
+ ld l,a
+ ld h,0
+ add hl,hl
+ add hl,hl
+ add hl,hl     ; 8
+ ld d,h
+ ld e,l
+ add hl,hl     ; 16
+ add hl,de     ; 24
+ pop de
+ add hl,de
+ ret
 ELSE
+ ASSERT ND==22
  ld c,a
  ld b,0
  push hl
@@ -1364,6 +1437,103 @@ ENDR
  dec b
  jr nz,.q
  ret
+
+IF COART
+SECTION "blend",ROMX,BANK[B_OBP]
+; 前後2コマの音素の下地を、割合ごとの表で混ぜて wAcc に足す。位相は中央の音素のものを使う
+Blend::
+ ldh a,[hId]
+ call .row
+ ld de,wAcc+66
+ ld b,33
+.p ld a,[hl+]
+ ld [de],a
+ inc e
+ dec b
+ jr nz,.p
+ ldh a,[hId]
+ ld e,a
+ ld d,0
+ ld hl,MixC
+ add hl,de
+ ld e,[hl]
+ ld hl,MixK
+ add hl,de
+ ld b,h
+ ld c,l               ; BC=割合
+ ld de,wIdw
+ ld l,0               ; L=割合の合計
+.r ld a,[bc]
+ inc bc
+ add l
+ ld l,a
+ ld a,[de]
+ ld h,a               ; H=音素
+ inc e
+ ld a,e
+ cp LOW(wIdw+5)
+ jr z,.do
+ ld a,[de]
+ cp h
+ jr z,.r              ; 同じ音素が続く分はまとめる
+.do ld a,l
+ or a
+ jr z,.no
+ push bc
+ push de
+ call .add
+ pop de
+ pop bc
+.no ld l,0
+ ld a,e
+ cp LOW(wIdw+5)
+ jr nz,.r
+ ret
+.add ld a,l
+ dec a
+ add a
+ add HIGH(MxT)
+ push af
+ ld a,h
+ call .row
+ ld de,33
+ add hl,de
+ ld d,h
+ ld e,l
+ pop af
+ ld b,a
+ ld hl,wAcc
+ ld a,33
+ call .sum
+ ld hl,wAcc+132
+ ld a,10
+.sum ldh [hTmp],a
+.l ld a,[de]
+ inc de
+ ld c,a
+ ld a,[bc]
+ add [hl]
+ ld [hl+],a
+ inc b
+ ld a,[bc]
+ adc [hl]
+ ld [hl+],a
+ dec b
+ ldh a,[hTmp]
+ dec a
+ ldh [hTmp],a
+ jr nz,.l
+ ret
+.row add a             ; A=音素 -> HL=その行
+ ld e,a
+ ld d,0
+ ld hl,PrPtr
+ add hl,de
+ ld a,[hl+]
+ ld h,[hl]
+ ld l,a
+ ret
+ENDC
 
 SECTION "voccode",ROMX,BANK[B_VOC]
 VocInit::
