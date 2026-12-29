@@ -8,8 +8,8 @@ import tempfile
 import numpy as np
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-MODEL = os.environ.get('MODEL') or '2kb'                # 2kb / 754b
-MODEL_FILE = {'2kb': 'awa-voice-2kb.k2fn', '754b': 'awa-voice-754b.a5v2'}[MODEL]
+MODEL = os.environ.get('MODEL') or '2kb'                # 2kb / 754b / 252b
+MODEL_FILE = {'2kb': 'awa-voice-2kb.k2fn', '754b': 'awa-voice-754b.a5v2', '252b': 'awa-voice-252b.a26'}[MODEL]
 
 SENTENCES = [
     'はじめまして。きょうはいいてんきですね。',
@@ -19,6 +19,12 @@ SENTENCES = [
     'とうきょうとっきょ/きょかきょく?',
     'ぴかちゅう、きみにきめた!',
 ]
+
+
+# 抑揚の下地 (252バイトモデル)。韻律特徴16 → 始点・中間・終点。元の synthesize_pcm の decl などと同じ値
+PITCH_PRIOR = np.zeros((16, 3), 'f4')
+PITCH_PRIOR[[1, 2, 3, 4, 8, 9, 10]] = [[-.08, -.08, -.09], [.10, .12, .10], [.16, .14, -.04], [-.14] * 3, [-.12] * 3, [-.08] * 3,
+                                       [0, .28 * .4, .28]]
 
 
 def dump(text, wav=None):
@@ -47,7 +53,12 @@ def dump(text, wav=None):
         out_v=(D, ch), out_n=(D, cn), dur_w=(D, 2), f0_h=(D, 3), f0_lin=(16, 3), dur_lin=(16, 2))
     for k, s in shapes.items():
         o[k] = o[k].reshape(s)
-    o['prior'] = np.zeros((56, ch + cn), 'f4') if not prior else np.concatenate(
+    o['coart'] = prior == 2                             # 下地を前後のコマと混ぜるモデル
+    if o['coart']:
+        o['prior_sh64'] = o['alpha_prior'][0] * o['prior_sh64'].reshape(56, 64)
+        o['prior_sn32'] = o['alpha_prior'][1] * o['prior_sn32'].reshape(56, 32)
+        o['f0_lin'] = o['f0_lin'] + o['alpha_pros'][0] * PITCH_PRIOR
+    o['prior'] = np.zeros((56, ch + cn), 'f4') if prior != 1 else np.concatenate(
         [o['alpha_prior'][0] * o['prior_h'].reshape(56, ch), o['alpha_prior'][1] * o['prior_n'].reshape(56, cn)], 1)
     o['glottal_phase'] = np.where(np.arange(16) < n_phase, o['glottal_phase'], 0)
     return o
